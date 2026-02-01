@@ -1,0 +1,46 @@
+version: 2
+
+models:
+  - name: stg_customers
+    description: "Staging view for customers data from silver parquet layer"
+    columns:
+      - name: customer_id
+        description: "Unique customer identifier"
+      - name: first_name
+        description: "Customer first name (trimmed)"
+      - name: last_name
+        description: "Customer last name (trimmed)"
+      - name: email
+        description: "Customer email (lowercase, trimmed)"
+      - name: country
+        description: "Customer country code"
+      - name: signup_date
+        description: "Date customer signed up"
+
+  - name: stg_products
+    description: "Staging view for products data from silver parquet layer"
+    columns:
+      - name: product_id
+        description: "Unique product identifier"
+      - name: product_name
+        description: "Product name (trimmed)"
+      - name: category
+        description: "Product category"
+      - name: price
+        description: "Product price in USD"
+
+  - name: stg_orders
+    description: "Staging view for orders data from silver parquet layer"
+    columns:
+      - name: order_id
+        description: "Unique order identifier"
+      - name: customer_id
+        description: "Reference to customer who placed the order"
+      - name: product_id
+        description: "Reference to product that was ordered"
+      - name: quantity
+        description: "Quantity of items ordered"
+      - name: order_timestamp
+        description: "Timestamp when order was placed"
+      - name: order_date
+        description: "Date when order was placed"
