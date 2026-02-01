@@ -2,7 +2,7 @@
 Analytics Platform End-to-End Pipeline DAG
 
 Orchestrates the complete data pipeline from source generation through
-gold layer modeling with quality gates.
+gold layer modeling with quality gates and observability.
 
 Pipeline Flow:
     generate_daily_orders
@@ -11,6 +11,8 @@ Pipeline Flow:
         >> [spark_customers, spark_products, spark_orders]
         >> dbt_run
         >> dbt_test
+        >> collect_and_store_metrics
+        >> anomaly_checks
         >> publish_run_summary
 """
 
@@ -131,7 +133,28 @@ with DAG(
         ),
     )
 
-    # Task H: Publish Run Summary
+    # Task H: Collect and Store Metrics
+    collect_and_store_metrics = BashOperator(
+        task_id='collect_and_store_metrics',
+        bash_command=(
+            f'cd {PROJECT_ROOT} && '
+            'python observability/src/collect_and_store_metrics.py '
+            '--run-date {{ ds }}'
+        ),
+    )
+
+    # Task I: Anomaly Checks (quality gate)
+    anomaly_checks = BashOperator(
+        task_id='anomaly_checks',
+        bash_command=(
+            f'cd {PROJECT_ROOT} && '
+            'python observability/src/anomaly_checks.py '
+            '--run-date {{ ds }} '
+            '--lookback-days 7'
+        ),
+    )
+
+    # Task J: Publish Run Summary
     publish_run_summary = BashOperator(
         task_id='publish_run_summary',
         bash_command=(
@@ -150,5 +173,7 @@ with DAG(
         >> [spark_customers, spark_products, spark_orders]
         >> dbt_run
         >> dbt_test
+        >> collect_and_store_metrics
+        >> anomaly_checks
         >> publish_run_summary
     )
