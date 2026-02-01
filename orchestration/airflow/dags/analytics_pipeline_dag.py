@@ -21,10 +21,11 @@ from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
-from airflow.operators.python import ShortCircuitOperator
 
 # Get project root directory (3 levels up from dags folder)
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent.absolute()
+# Use resolve() to handle symlinks correctly
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent.absolute()
+VENV_BIN = PROJECT_ROOT / 'venv' / 'bin'
 
 # Default arguments for all tasks
 default_args = {
@@ -53,7 +54,7 @@ with DAG(
         task_id='generate_daily_orders',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python data_generator/generate_daily_orders.py '
+            f'{VENV_BIN}/python data_generator/generate_daily_orders.py '
             '--run-date {{ ds }} '
             '--num-orders 500'
         ),
@@ -64,7 +65,7 @@ with DAG(
         task_id='ingest_raw_to_landing',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python ingestion/src/ingest_raw_to_landing.py '
+            f'{VENV_BIN}/python ingestion/src/ingest_raw_to_landing.py '
             '--run-date {{ ds }} '
             '--overwrite'
         ),
@@ -75,7 +76,7 @@ with DAG(
         task_id='validate_raw_landing',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python ingestion/src/validate_raw_landing.py '
+            f'{VENV_BIN}/python ingestion/src/validate_raw_landing.py '
             '--run-date {{ ds }}'
         ),
     )
@@ -85,7 +86,7 @@ with DAG(
         task_id='spark_customers_silver',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python transforms/spark/customers_silver.py '
+            f'{VENV_BIN}/python transforms/spark/customers_silver.py '
             '--run-date {{ ds }} '
             '--mode overwrite'
         ),
@@ -96,7 +97,7 @@ with DAG(
         task_id='spark_products_silver',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python transforms/spark/products_silver.py '
+            f'{VENV_BIN}/python transforms/spark/products_silver.py '
             '--run-date {{ ds }} '
             '--mode overwrite'
         ),
@@ -107,7 +108,7 @@ with DAG(
         task_id='spark_orders_silver',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python transforms/spark/orders_silver.py '
+            f'{VENV_BIN}/python transforms/spark/orders_silver.py '
             '--run-date {{ ds }} '
             '--mode overwrite'
         ),
@@ -119,7 +120,7 @@ with DAG(
         bash_command=(
             f'cd {PROJECT_ROOT}/warehouse/dbt && '
             'export DBT_PROFILES_DIR=$(pwd) && '
-            'dbt run'
+            f'{VENV_BIN}/dbt run'
         ),
     )
 
@@ -129,7 +130,7 @@ with DAG(
         bash_command=(
             f'cd {PROJECT_ROOT}/warehouse/dbt && '
             'export DBT_PROFILES_DIR=$(pwd) && '
-            'dbt test'
+            f'{VENV_BIN}/dbt test'
         ),
     )
 
@@ -138,7 +139,7 @@ with DAG(
         task_id='collect_and_store_metrics',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python observability/src/collect_and_store_metrics.py '
+            f'{VENV_BIN}/python observability/src/collect_and_store_metrics.py '
             '--run-date {{ ds }}'
         ),
     )
@@ -148,7 +149,7 @@ with DAG(
         task_id='anomaly_checks',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python observability/src/anomaly_checks.py '
+            f'{VENV_BIN}/python observability/src/anomaly_checks.py '
             '--run-date {{ ds }} '
             '--lookback-days 7'
         ),
@@ -159,7 +160,7 @@ with DAG(
         task_id='publish_run_summary',
         bash_command=(
             f'cd {PROJECT_ROOT} && '
-            'python observability/src/publish_run_summary.py '
+            f'{VENV_BIN}/python observability/src/publish_run_summary.py '
             '--run-date {{ ds }} '
             '--status success'
         ),
