@@ -1,0 +1,119 @@
+version: 2
+
+models:
+  - name: dim_customer
+    description: "Customer dimension table containing one row per customer with demographic information"
+    columns:
+      - name: customer_id
+        description: "Unique identifier for each customer (primary key)"
+        tests:
+          - unique
+          - not_null
+      - name: first_name
+        description: "Customer's first name"
+      - name: last_name
+        description: "Customer's last name"
+      - name: customer_name
+        description: "Full name of the customer (first_name + last_name)"
+      - name: email
+        description: "Customer's email address (lowercase)"
+        tests:
+          - not_null
+      - name: country
+        description: "Customer's country code"
+        tests:
+          - accepted_values:
+              values: ['UK', 'US', 'IN', 'DE', 'FR']
+      - name: signup_date
+        description: "Date when the customer signed up"
+
+  - name: dim_product
+    description: "Product dimension table containing one row per product with pricing and category information"
+    columns:
+      - name: product_id
+        description: "Unique identifier for each product (primary key)"
+        tests:
+          - unique
+          - not_null
+      - name: product_name
+        description: "Name of the product"
+        tests:
+          - not_null
+      - name: category
+        description: "Product category"
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['Electronics', 'Clothing', 'Home', 'Sports', 'Books']
+      - name: price
+        description: "Product price in USD"
+        tests:
+          - not_null
+
+  - name: fct_orders
+    description: "Fact table containing order-level transactions with calculated revenue (incremental)"
+    columns:
+      - name: order_id
+        description: "Unique identifier for each order (primary key)"
+        tests:
+          - unique
+          - not_null
+      - name: order_timestamp
+        description: "Timestamp when the order was placed"
+        tests:
+          - not_null
+      - name: order_date
+        description: "Date when the order was placed (derived from order_timestamp)"
+        tests:
+          - not_null
+      - name: customer_id
+        description: "Foreign key to dim_customer"
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customer')
+              field: customer_id
+      - name: product_id
+        description: "Foreign key to dim_product"
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_product')
+              field: product_id
+      - name: quantity
+        description: "Number of items ordered"
+        tests:
+          - not_null
+      - name: unit_price
+        description: "Price per unit at the time of order"
+        tests:
+          - not_null
+      - name: revenue
+        description: "Total revenue for the order (quantity * unit_price)"
+        tests:
+          - not_null
+
+  - name: fct_daily_sales
+    description: "Daily sales aggregate table with key business metrics"
+    columns:
+      - name: order_date
+        description: "Date of the sales (primary key)"
+        tests:
+          - unique
+          - not_null
+      - name: total_orders
+        description: "Total number of orders placed on this date"
+        tests:
+          - not_null
+      - name: total_items
+        description: "Total number of items ordered on this date"
+        tests:
+          - not_null
+      - name: total_revenue
+        description: "Total revenue generated on this date"
+        tests:
+          - not_null
+      - name: aov
+        description: "Average Order Value (total_revenue / total_orders)"
+        tests:
+          - not_null
