@@ -5,8 +5,14 @@ Raw to Raw Landing Ingestion Script
 Ingests CSV files from raw storage and writes them to a landing zone
 with Hive-style date partitioning. Generates run manifest for observability.
 
+Supports both local filesystem and AWS S3 storage.
+
 Usage:
+    # Local mode
     python ingest_raw_to_landing.py --run-date 2026-02-01 --overwrite
+
+    # S3 mode
+    python ingest_raw_to_landing.py --target s3 --s3-bucket my-bucket --s3-prefix cap --run-date 2026-02-01 --overwrite
 """
 
 import argparse
@@ -18,6 +24,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any
+
+from storage_utils import StorageManager
 
 
 def get_csv_metadata(file_path: Path) -> Dict[str, Any]:
@@ -60,49 +68,64 @@ def derive_entity_name(file_path: Path) -> str:
     return file_path.stem
 
 
-def ensure_partition_directory(landing_dir: Path, entity: str, run_date: str, overwrite: bool) -> Path:
+def ensure_partition_directory(
+    storage: StorageManager,
+    landing_dir: str,
+    entity: str,
+    run_date: str,
+    overwrite: bool
+) -> str:
     """
     Create or validate partition directory for the entity and run date.
 
     Args:
-        landing_dir: Base landing directory
+        storage: StorageManager instance
+        landing_dir: Base landing directory (relative path)
         entity: Entity name
         run_date: Run date in YYYY-MM-DD format
         overwrite: Whether to overwrite existing partition
 
     Returns:
-        Path to the partition directory
+        Partition path (relative, e.g., 'data/raw_landing/orders/date=2026-02-01')
 
     Raises:
         FileExistsError: If partition exists and overwrite is False
     """
-    partition_dir = landing_dir / entity / f"date={run_date}"
+    partition_path = f"{landing_dir}/{entity}/date={run_date}"
 
-    if partition_dir.exists():
+    # Check if partition exists
+    if storage.exists(partition_path):
         if not overwrite:
+            full_path = storage.get_full_path(partition_path)
             raise FileExistsError(
-                f"Partition already exists: {partition_dir}\n"
+                f"Partition already exists: {full_path}\n"
                 f"Use --overwrite flag to replace existing data."
             )
         else:
-            print(f"Removing existing partition: {partition_dir}")
-            shutil.rmtree(partition_dir)
+            full_path = storage.get_full_path(partition_path)
+            print(f"Removing existing partition: {full_path}")
+            storage.delete_prefix(partition_path)
 
-    partition_dir.mkdir(parents=True, exist_ok=True)
-    return partition_dir
+    # For local storage, ensure directory exists
+    if storage.target == 'local':
+        Path(partition_path).mkdir(parents=True, exist_ok=True)
+
+    return partition_path
 
 
 def copy_file_to_landing(
+    storage: StorageManager,
     source_path: Path,
-    partition_dir: Path,
+    partition_path: str,
     entity: str
 ) -> Dict[str, Any]:
     """
     Copy a CSV file to the landing zone and capture metadata.
 
     Args:
-        source_path: Source CSV file path
-        partition_dir: Target partition directory
+        storage: StorageManager instance
+        source_path: Source CSV file path (local)
+        partition_path: Target partition path (relative)
         entity: Entity name
 
     Returns:
@@ -112,21 +135,22 @@ def copy_file_to_landing(
     metadata = get_csv_metadata(source_path)
 
     # Target path preserves original filename
-    target_path = partition_dir / source_path.name
+    target_path = f"{partition_path}/{source_path.name}"
 
-    # Copy file
-    shutil.copy2(source_path, target_path)
+    # Copy file using storage manager
+    storage.write_file(source_path, target_path)
 
     # Log the copy
+    full_target_path = storage.get_full_path(target_path)
     print(
         f"✓ {entity}: copied {metadata['rows']:,} rows, "
-        f"{metadata['bytes']:,} bytes → {target_path}"
+        f"{metadata['bytes']:,} bytes → {full_target_path}"
     )
 
     return {
         'entity': entity,
         'source_path': str(source_path),
-        'target_path': str(target_path),
+        'target_path': full_target_path,
         'bytes': metadata['bytes'],
         'rows': metadata['rows'],
         'columns': metadata['columns'],
@@ -137,7 +161,7 @@ def copy_file_to_landing(
 def generate_manifest(
     run_date: str,
     source_dir: Path,
-    landing_dir: Path,
+    landing_dir: str,
     file_records: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
     """
@@ -145,8 +169,8 @@ def generate_manifest(
 
     Args:
         run_date: Run date in YYYY-MM-DD format
-        source_dir: Source directory path
-        landing_dir: Landing directory path
+        source_dir: Source directory path (local)
+        landing_dir: Landing directory full path (local or s3://)
         file_records: List of file metadata records
 
     Returns:
@@ -156,33 +180,35 @@ def generate_manifest(
         'run_date': run_date,
         'run_ts_utc': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
         'source_dir': str(source_dir),
-        'landing_dir': str(landing_dir),
+        'landing_dir': landing_dir,
         'files': file_records,
         'status': 'success'
     }
 
 
-def write_manifest(manifest: Dict[str, Any], run_date: str) -> Path:
+def write_manifest(storage: StorageManager, manifest: Dict[str, Any], run_date: str) -> str:
     """
     Write manifest JSON to observability/runs directory.
 
     Args:
+        storage: StorageManager instance
         manifest: Manifest dictionary
         run_date: Run date in YYYY-MM-DD format
 
     Returns:
-        Path to the written manifest file
+        Full path to the written manifest file
     """
-    # Create observability directory structure
-    observability_dir = Path('observability/runs') / f"run_date={run_date}"
-    observability_dir.mkdir(parents=True, exist_ok=True)
+    # Build manifest path
+    manifest_path = f"observability/runs/run_date={run_date}/ingestion_manifest.json"
 
-    # Write manifest
-    manifest_path = observability_dir / 'ingestion_manifest.json'
-    with open(manifest_path, 'w', encoding='utf-8') as f:
-        json.dump(manifest, f, indent=2)
+    # For local storage, ensure directory exists
+    if storage.target == 'local':
+        Path(f"observability/runs/run_date={run_date}").mkdir(parents=True, exist_ok=True)
 
-    return manifest_path
+    # Write manifest using storage manager
+    storage.write_json(manifest, manifest_path)
+
+    return storage.get_full_path(manifest_path)
 
 
 def validate_inputs(source_dir: Path) -> None:
@@ -235,22 +261,55 @@ def main():
         action='store_true',
         help='Overwrite existing partition if it exists'
     )
+    parser.add_argument(
+        '--target',
+        type=str,
+        choices=['local', 's3'],
+        default='local',
+        help='Storage target: local filesystem or S3 (default: local)'
+    )
+    parser.add_argument(
+        '--s3-bucket',
+        type=str,
+        help='S3 bucket name (required when --target=s3)'
+    )
+    parser.add_argument(
+        '--s3-prefix',
+        type=str,
+        default='cap',
+        help='S3 object prefix for all data (default: cap)'
+    )
 
     args = parser.parse_args()
 
-    # Convert to Path objects
+    # Initialize storage manager
+    try:
+        storage = StorageManager(
+            target=args.target,
+            s3_bucket=args.s3_bucket,
+            s3_prefix=args.s3_prefix
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    # Source is always local
     source_dir = Path(args.source_dir)
-    landing_dir = Path(args.landing_dir)
+    landing_dir = args.landing_dir  # Keep as string for storage manager
     run_date = args.run_date
 
     print(f"Starting raw to landing ingestion for run_date={run_date}")
-    print(f"Source: {source_dir}")
-    print(f"Landing: {landing_dir}")
+    print(f"Storage target: {args.target}")
+    print(f"Source: {source_dir} (local)")
+    if args.target == 's3':
+        print(f"Landing: s3://{args.s3_bucket}/{args.s3_prefix}/{landing_dir}")
+    else:
+        print(f"Landing: {landing_dir}")
     print(f"Overwrite: {args.overwrite}")
     print("-" * 80)
 
     try:
-        # Validate inputs
+        # Validate inputs (source is always local)
         validate_inputs(source_dir)
 
         # Find all CSV files
@@ -263,19 +322,20 @@ def main():
             entity = derive_entity_name(csv_file)
 
             # Create partition directory
-            partition_dir = ensure_partition_directory(
-                landing_dir, entity, run_date, args.overwrite
+            partition_path = ensure_partition_directory(
+                storage, landing_dir, entity, run_date, args.overwrite
             )
 
             # Copy file and capture metadata
-            file_record = copy_file_to_landing(csv_file, partition_dir, entity)
+            file_record = copy_file_to_landing(storage, csv_file, partition_path, entity)
             file_records.append(file_record)
 
         print(f"\n{'-' * 80}")
 
         # Generate and write manifest
-        manifest = generate_manifest(run_date, source_dir, landing_dir, file_records)
-        manifest_path = write_manifest(manifest, run_date)
+        landing_display = storage.get_full_path(landing_dir)
+        manifest = generate_manifest(run_date, source_dir, landing_display, file_records)
+        manifest_path = write_manifest(storage, manifest, run_date)
 
         print(f"✓ Manifest written to: {manifest_path}")
         print(f"✓ Successfully ingested {len(file_records)} file(s)")
