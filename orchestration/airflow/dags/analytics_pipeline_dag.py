@@ -21,11 +21,28 @@ from pathlib import Path
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
+from airflow.models import Variable
 
 # Get project root directory (3 levels up from dags folder)
 # Use resolve() to handle symlinks correctly
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent.absolute()
 VENV_BIN = PROJECT_ROOT / 'venv' / 'bin'
+
+# S3 configuration from Airflow Variables (defaults to local mode)
+# Set these in Airflow UI (Admin > Variables) to enable S3 mode:
+#   storage_target = s3
+#   s3_bucket      = your-bucket-name
+#   s3_prefix      = cap
+STORAGE_TARGET = Variable.get('storage_target', default_var='local')
+S3_BUCKET      = Variable.get('s3_bucket', default_var='')
+S3_PREFIX      = Variable.get('s3_prefix', default_var='cap')
+
+# Build the S3 CLI fragment (empty string in local mode)
+S3_ARGS = (
+    f'--target {STORAGE_TARGET} '
+    f'--s3-bucket {S3_BUCKET} '
+    f'--s3-prefix {S3_PREFIX} '
+) if STORAGE_TARGET == 's3' else ''
 
 # Default arguments for all tasks
 default_args = {
@@ -67,7 +84,8 @@ with DAG(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python ingestion/src/ingest_raw_to_landing.py '
             '--run-date {{ ds }} '
-            '--overwrite'
+            '--overwrite '
+            f'{S3_ARGS}'
         ),
     )
 
@@ -77,7 +95,8 @@ with DAG(
         bash_command=(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python ingestion/src/validate_raw_landing.py '
-            '--run-date {{ ds }}'
+            '--run-date {{ ds }} '
+            f'{S3_ARGS}'
         ),
     )
 
@@ -88,7 +107,8 @@ with DAG(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python transforms/spark/customers_silver.py '
             '--run-date {{ ds }} '
-            '--mode overwrite'
+            '--mode overwrite '
+            f'{S3_ARGS}'
         ),
     )
 
@@ -99,7 +119,8 @@ with DAG(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python transforms/spark/products_silver.py '
             '--run-date {{ ds }} '
-            '--mode overwrite'
+            '--mode overwrite '
+            f'{S3_ARGS}'
         ),
     )
 
@@ -110,7 +131,8 @@ with DAG(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python transforms/spark/orders_silver.py '
             '--run-date {{ ds }} '
-            '--mode overwrite'
+            '--mode overwrite '
+            f'{S3_ARGS}'
         ),
     )
 
@@ -140,7 +162,8 @@ with DAG(
         bash_command=(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python observability/src/collect_and_store_metrics.py '
-            '--run-date {{ ds }}'
+            '--run-date {{ ds }} '
+            f'{S3_ARGS}'
         ),
     )
 
@@ -151,7 +174,8 @@ with DAG(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python observability/src/anomaly_checks.py '
             '--run-date {{ ds }} '
-            '--lookback-days 7'
+            '--lookback-days 7 '
+            f'{S3_ARGS}'
         ),
     )
 
@@ -162,7 +186,8 @@ with DAG(
             f'cd {PROJECT_ROOT} && '
             f'{VENV_BIN}/python observability/src/publish_run_summary.py '
             '--run-date {{ ds }} '
-            '--status success'
+            '--status success '
+            f'{S3_ARGS}'
         ),
     )
 

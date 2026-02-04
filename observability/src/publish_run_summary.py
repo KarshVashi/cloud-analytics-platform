@@ -5,8 +5,14 @@ Publish Run Summary Script
 Consolidates metadata from all pipeline stages into a single run summary.
 Reads ingestion manifest, validation report, silver metrics, and dbt results.
 
+Supports both local filesystem and AWS S3 storage.
+
 Usage:
+    # Local mode
     python observability/src/publish_run_summary.py --run-date 2026-02-01 --status success
+
+    # S3 mode
+    python observability/src/publish_run_summary.py --target s3 --s3-bucket my-bucket --s3-prefix cap --run-date 2026-02-01 --status success
 """
 
 import argparse
@@ -16,32 +22,34 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional
 
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'ingestion' / 'src'))
+from storage_utils import StorageManager
 
-def load_json_file(file_path: Path) -> Optional[Dict[str, Any]]:
-    """Load JSON file if it exists."""
-    if not file_path.exists():
+
+def load_json_artifact(storage: StorageManager, artifact_path: str) -> Optional[Dict[str, Any]]:
+    """Load JSON artifact from storage if it exists."""
+    if not storage.exists(artifact_path):
         return None
 
     try:
-        with open(file_path, 'r') as f:
-            return json.load(f)
+        return storage.read_json(artifact_path)
     except Exception as e:
-        print(f"Warning: Failed to load {file_path}: {e}")
+        print(f"Warning: Failed to load {artifact_path}: {e}")
         return None
 
 
-def collect_run_metadata(run_date: str, runs_dir: Path) -> Dict[str, Any]:
+def collect_run_metadata(storage: StorageManager, run_date: str) -> Dict[str, Any]:
     """
     Collect metadata from all pipeline stages.
 
     Args:
+        storage: StorageManager instance
         run_date: Run date in YYYY-MM-DD format
-        runs_dir: Path to observability/runs directory
 
     Returns:
         Dictionary with all collected metadata
     """
-    run_date_dir = runs_dir / f"run_date={run_date}"
+    run_prefix = f"observability/runs/run_date={run_date}"
 
     metadata = {
         'ingestion': None,
@@ -51,19 +59,21 @@ def collect_run_metadata(run_date: str, runs_dir: Path) -> Dict[str, Any]:
     }
 
     # Load ingestion manifest
-    ingestion_path = run_date_dir / 'ingestion_manifest.json'
-    metadata['ingestion'] = load_json_file(ingestion_path)
+    metadata['ingestion'] = load_json_artifact(
+        storage, f"{run_prefix}/ingestion_manifest.json"
+    )
 
     # Load validation report
-    validation_path = run_date_dir / 'raw_validation_report.json'
-    metadata['validation'] = load_json_file(validation_path)
+    metadata['validation'] = load_json_artifact(
+        storage, f"{run_prefix}/raw_validation_report.json"
+    )
 
     # Load silver metrics
-    silver_path = run_date_dir / 'silver_metrics.json'
-    metadata['silver'] = load_json_file(silver_path)
+    metadata['silver'] = load_json_artifact(
+        storage, f"{run_prefix}/silver_metrics.json"
+    )
 
     # Note: dbt doesn't write to observability/runs by default
-    # We could enhance this to query dbt artifacts if needed
 
     return metadata
 
@@ -133,17 +143,16 @@ def generate_summary(
     return summary
 
 
-def write_summary(summary: Dict[str, Any], run_date: str, runs_dir: Path) -> Path:
-    """Write run summary to file."""
-    run_date_dir = runs_dir / f"run_date={run_date}"
-    run_date_dir.mkdir(parents=True, exist_ok=True)
+def write_summary(storage: StorageManager, summary: Dict[str, Any], run_date: str) -> str:
+    """Write run summary using storage manager."""
+    summary_path = f"observability/runs/run_date={run_date}/run_summary.json"
 
-    summary_path = run_date_dir / 'run_summary.json'
+    if storage.target == 'local':
+        Path(f"observability/runs/run_date={run_date}").mkdir(parents=True, exist_ok=True)
 
-    with open(summary_path, 'w') as f:
-        json.dump(summary, f, indent=2)
+    storage.write_json(summary, summary_path)
 
-    return summary_path
+    return storage.get_full_path(summary_path)
 
 
 def main():
@@ -165,25 +174,46 @@ def main():
         help='Overall pipeline status (default: success)'
     )
     parser.add_argument(
-        '--runs-dir',
+        '--target',
         type=str,
-        default='observability/runs',
-        help='Observability runs directory (default: observability/runs)'
+        choices=['local', 's3'],
+        default='local',
+        help='Storage target: local filesystem or S3 (default: local)'
+    )
+    parser.add_argument(
+        '--s3-bucket',
+        type=str,
+        help='S3 bucket name (required when --target=s3)'
+    )
+    parser.add_argument(
+        '--s3-prefix',
+        type=str,
+        default='cap',
+        help='S3 object prefix for all data (default: cap)'
     )
 
     args = parser.parse_args()
 
-    runs_dir = Path(args.runs_dir)
+    # Initialize storage manager
+    try:
+        storage = StorageManager(
+            target=args.target,
+            s3_bucket=args.s3_bucket,
+            s3_prefix=args.s3_prefix
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
 
     print(f"Publishing run summary for run_date={args.run_date}")
+    print(f"Storage target: {args.target}")
     print(f"Status: {args.status}")
-    print(f"Runs directory: {runs_dir}")
     print("-" * 80)
 
     try:
         # Collect metadata
         print("Collecting metadata from pipeline stages...")
-        metadata = collect_run_metadata(args.run_date, runs_dir)
+        metadata = collect_run_metadata(storage, args.run_date)
 
         # Check what was found
         for stage, data in metadata.items():
@@ -197,7 +227,7 @@ def main():
         summary = generate_summary(args.run_date, args.status, metadata)
 
         # Write summary
-        summary_path = write_summary(summary, args.run_date, runs_dir)
+        summary_path = write_summary(storage, summary, args.run_date)
 
         print(f"\n✓ Run summary published to: {summary_path}")
         print("\nSummary:")

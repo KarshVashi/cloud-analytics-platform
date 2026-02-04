@@ -7,8 +7,14 @@ Performs automated checks for data quality anomalies:
 - Volume: detect significant deviations from historical baseline
 - Quarantine rate: alert on high rejection rates
 
+Supports both local filesystem and AWS S3 storage.
+
 Usage:
+    # Local mode
     python observability/src/anomaly_checks.py --run-date 2026-02-01 --lookback-days 7
+
+    # S3 mode
+    python observability/src/anomaly_checks.py --target s3 --s3-bucket my-bucket --s3-prefix cap --run-date 2026-02-01
 """
 
 import argparse
@@ -20,6 +26,9 @@ from typing import Dict, Any, List, Optional
 from statistics import median
 
 from metrics_store import MetricsStore
+
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'ingestion' / 'src'))
+from storage_utils import StorageManager
 
 
 class AnomalyCheck:
@@ -40,11 +49,13 @@ class AnomalyCheck:
         }
 
 
-def check_freshness_orders_silver(run_date: str, silver_dir: Path) -> AnomalyCheck:
+def check_freshness_orders_silver(storage: StorageManager, run_date: str, silver_dir: str) -> AnomalyCheck:
     """Check if silver orders partition exists for run_date."""
-    partition_path = silver_dir / 'orders' / f'date={run_date}'
+    partition_path = f"{silver_dir}/orders/date={run_date}"
+    files = storage.list_files(partition_path)
+    parquet_files = [f for f in files if f.endswith('.parquet')]
 
-    if partition_path.exists() and any(partition_path.glob('*.parquet')):
+    if parquet_files:
         return AnomalyCheck(
             'freshness_orders_silver',
             'pass',
@@ -55,15 +66,17 @@ def check_freshness_orders_silver(run_date: str, silver_dir: Path) -> AnomalyChe
             'freshness_orders_silver',
             'fail',
             f'Silver orders partition missing or empty for {run_date}',
-            {'partition_path': str(partition_path)}
+            {'partition_path': storage.get_full_path(partition_path)}
         )
 
 
-def check_freshness_landing(run_date: str, landing_dir: Path) -> AnomalyCheck:
+def check_freshness_landing(storage: StorageManager, run_date: str, landing_dir: str) -> AnomalyCheck:
     """Check if raw landing partition exists for run_date."""
-    partition_path = landing_dir / 'orders' / f'date={run_date}'
+    partition_path = f"{landing_dir}/orders/date={run_date}"
+    files = storage.list_files(partition_path)
+    csv_files = [f for f in files if f.endswith('.csv')]
 
-    if partition_path.exists() and any(partition_path.glob('*.csv')):
+    if csv_files:
         return AnomalyCheck(
             'freshness_orders_landing',
             'pass',
@@ -74,7 +87,7 @@ def check_freshness_landing(run_date: str, landing_dir: Path) -> AnomalyCheck:
             'freshness_orders_landing',
             'fail',
             f'Landing orders partition missing or empty for {run_date}',
-            {'partition_path': str(partition_path)}
+            {'partition_path': storage.get_full_path(partition_path)}
         )
 
 
@@ -232,9 +245,10 @@ def check_quarantine_rate(run_date: str, store: MetricsStore) -> AnomalyCheck:
 
 
 def run_all_checks(
+    storage: StorageManager,
     run_date: str,
-    landing_dir: Path,
-    silver_dir: Path,
+    landing_dir: str,
+    silver_dir: str,
     store: MetricsStore,
     lookback_days: int,
     volume_threshold: float
@@ -243,8 +257,8 @@ def run_all_checks(
     checks = []
 
     # Freshness checks
-    checks.append(check_freshness_landing(run_date, landing_dir))
-    checks.append(check_freshness_orders_silver(run_date, silver_dir))
+    checks.append(check_freshness_landing(storage, run_date, landing_dir))
+    checks.append(check_freshness_orders_silver(storage, run_date, silver_dir))
 
     # Volume anomaly
     checks.append(check_volume_anomaly(run_date, store, lookback_days, volume_threshold))
@@ -276,17 +290,16 @@ def generate_report(run_date: str, checks: List[AnomalyCheck]) -> Dict[str, Any]
     }
 
 
-def write_report(report: Dict[str, Any], run_date: str, runs_dir: Path) -> Path:
-    """Write anomaly report to file."""
-    run_date_dir = runs_dir / f"run_date={run_date}"
-    run_date_dir.mkdir(parents=True, exist_ok=True)
+def write_report(storage: StorageManager, report: Dict[str, Any], run_date: str) -> str:
+    """Write anomaly report using storage manager."""
+    report_path = f"observability/runs/run_date={run_date}/anomaly_report.json"
 
-    report_path = run_date_dir / 'anomaly_report.json'
+    if storage.target == 'local':
+        Path(f"observability/runs/run_date={run_date}").mkdir(parents=True, exist_ok=True)
 
-    with open(report_path, 'w') as f:
-        json.dump(report, f, indent=2)
+    storage.write_json(report, report_path)
 
-    return report_path
+    return storage.get_full_path(report_path)
 
 
 def main():
@@ -325,39 +338,60 @@ def main():
         help='Silver directory (default: data/silver)'
     )
     parser.add_argument(
-        '--runs-dir',
-        type=str,
-        default='observability/runs',
-        help='Observability runs directory (default: observability/runs)'
-    )
-    parser.add_argument(
         '--metrics-db',
         type=str,
         default='observability/metrics.duckdb',
         help='Metrics database path (default: observability/metrics.duckdb)'
     )
+    parser.add_argument(
+        '--target',
+        type=str,
+        choices=['local', 's3'],
+        default='local',
+        help='Storage target: local filesystem or S3 (default: local)'
+    )
+    parser.add_argument(
+        '--s3-bucket',
+        type=str,
+        help='S3 bucket name (required when --target=s3)'
+    )
+    parser.add_argument(
+        '--s3-prefix',
+        type=str,
+        default='cap',
+        help='S3 object prefix for all data (default: cap)'
+    )
 
     args = parser.parse_args()
 
-    landing_dir = Path(args.landing_dir)
-    silver_dir = Path(args.silver_dir)
-    runs_dir = Path(args.runs_dir)
+    # Initialize storage manager
+    try:
+        storage = StorageManager(
+            target=args.target,
+            s3_bucket=args.s3_bucket,
+            s3_prefix=args.s3_prefix
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
 
     print(f"Running anomaly checks for run_date={args.run_date}")
+    print(f"Storage target: {args.target}")
     print(f"Lookback days: {args.lookback_days}")
     print(f"Volume threshold: ±{args.volume_threshold * 100:.0f}%")
     print("-" * 80)
 
     try:
-        # Initialize metrics store
+        # Initialize metrics store (always local)
         store = MetricsStore(args.metrics_db)
 
         # Run all checks
         print("Running anomaly checks...")
         checks = run_all_checks(
+            storage,
             args.run_date,
-            landing_dir,
-            silver_dir,
+            args.landing_dir,
+            args.silver_dir,
             store,
             args.lookback_days,
             args.volume_threshold
@@ -365,7 +399,7 @@ def main():
 
         # Generate and write report
         report = generate_report(args.run_date, checks)
-        report_path = write_report(report, args.run_date, runs_dir)
+        report_path = write_report(storage, report, args.run_date)
 
         # Print results
         print(f"\n{'=' * 80}")

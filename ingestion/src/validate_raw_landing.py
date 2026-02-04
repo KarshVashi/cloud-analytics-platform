@@ -5,8 +5,14 @@ Raw Landing Validation Script
 Validates CSV files in the raw landing zone against schema and data quality rules.
 Generates a JSON report and returns non-zero exit code on validation failure.
 
+Supports both local filesystem and AWS S3 storage.
+
 Usage:
+    # Local mode
     python validate_raw_landing.py --run-date 2026-02-01
+
+    # S3 mode
+    python validate_raw_landing.py --target s3 --s3-bucket my-bucket --s3-prefix cap --run-date 2026-02-01
 """
 
 import argparse
@@ -14,10 +20,13 @@ import csv
 import json
 import re
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any, Set, Tuple
+
+from storage_utils import StorageManager
 
 
 # Schema definitions
@@ -412,7 +421,7 @@ def validate_entity(entity: str, file_path: Path, schema: Dict) -> Dict[str, Any
 
 def generate_validation_report(
     run_date: str,
-    landing_dir: Path,
+    landing_dir: str,
     table_results: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
     """Generate the final validation report."""
@@ -433,7 +442,7 @@ def generate_validation_report(
     return {
         'run_date': run_date,
         'run_ts_utc': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
-        'landing_dir': str(landing_dir),
+        'landing_dir': landing_dir,
         'status': status,
         'tables': table_results,
         'errors': all_errors,
@@ -447,16 +456,19 @@ def generate_validation_report(
     }
 
 
-def write_validation_report(report: Dict[str, Any], run_date: str, report_dir: Path) -> Path:
-    """Write validation report to JSON file."""
-    report_path_dir = report_dir / f"run_date={run_date}"
-    report_path_dir.mkdir(parents=True, exist_ok=True)
+def write_validation_report(storage: StorageManager, report: Dict[str, Any], run_date: str) -> str:
+    """Write validation report using storage manager."""
+    # Build report path
+    report_path = f"observability/runs/run_date={run_date}/raw_validation_report.json"
 
-    report_path = report_path_dir / 'raw_validation_report.json'
-    with open(report_path, 'w', encoding='utf-8') as f:
-        json.dump(report, f, indent=2)
+    # For local storage, ensure directory exists
+    if storage.target == 'local':
+        Path(f"observability/runs/run_date={run_date}").mkdir(parents=True, exist_ok=True)
 
-    return report_path
+    # Write report using storage manager
+    storage.write_json(report, report_path)
+
+    return storage.get_full_path(report_path)
 
 
 def main():
@@ -477,12 +489,6 @@ def main():
         help='Landing directory with partitioned data (default: data/raw_landing)'
     )
     parser.add_argument(
-        '--report-dir',
-        type=str,
-        default='observability/runs',
-        help='Directory for validation reports (default: observability/runs)'
-    )
-    parser.add_argument(
         '--strict',
         action='store_true',
         default=True,
@@ -494,59 +500,124 @@ def main():
         action='store_false',
         help='Do not fail on validation errors (useful for development)'
     )
+    parser.add_argument(
+        '--target',
+        type=str,
+        choices=['local', 's3'],
+        default='local',
+        help='Storage target: local filesystem or S3 (default: local)'
+    )
+    parser.add_argument(
+        '--s3-bucket',
+        type=str,
+        help='S3 bucket name (required when --target=s3)'
+    )
+    parser.add_argument(
+        '--s3-prefix',
+        type=str,
+        default='cap',
+        help='S3 object prefix for all data (default: cap)'
+    )
 
     args = parser.parse_args()
 
-    landing_dir = Path(args.landing_dir)
-    report_dir = Path(args.report_dir)
+    # Initialize storage manager
+    try:
+        storage = StorageManager(
+            target=args.target,
+            s3_bucket=args.s3_bucket,
+            s3_prefix=args.s3_prefix
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    landing_dir = args.landing_dir
     run_date = args.run_date
 
     print(f"Starting raw landing validation for run_date={run_date}")
-    print(f"Landing directory: {landing_dir}")
+    print(f"Storage target: {args.target}")
+    if args.target == 's3':
+        print(f"Landing directory: s3://{args.s3_bucket}/{args.s3_prefix}/{landing_dir}")
+    else:
+        print(f"Landing directory: {landing_dir}")
     print(f"Strict mode: {args.strict}")
     print("-" * 80)
 
-    # Validate each entity
-    table_results = []
+    # Create temp directory for S3 downloads if needed
+    temp_dir = None
+    try:
+        if args.target == 's3':
+            temp_dir = tempfile.mkdtemp(prefix='validate_landing_')
+            print(f"Using temp directory for S3 downloads: {temp_dir}\n")
 
-    for entity, schema in REQUIRED_SCHEMAS.items():
-        partition_path = landing_dir / entity / f"date={run_date}" / f"{entity}.csv"
+        # Validate each entity
+        table_results = []
 
-        print(f"\nValidating {entity}...")
-        result = validate_entity(entity, partition_path, schema)
-        table_results.append(result)
+        for entity, schema in REQUIRED_SCHEMAS.items():
+            # Build file path in storage
+            storage_path = f"{landing_dir}/{entity}/date={run_date}/{entity}.csv"
 
-        # Print check results
-        for check_name, check_result in result['checks'].items():
-            status_symbol = "✓" if check_result['status'] == 'pass' else "✗"
-            print(f"  {status_symbol} {check_name}: {check_result['status']}")
-            if check_result['status'] == 'fail' and 'message' in check_result:
-                print(f"    → {check_result['message']}")
+            # For S3, download to temp directory
+            if args.target == 's3':
+                local_file_path = Path(temp_dir) / f"{entity}.csv"
 
-    print(f"\n{'-' * 80}")
+                # Download file if it exists
+                if storage.exists(storage_path):
+                    print(f"\nDownloading {entity} from S3...")
+                    storage.read_file(storage_path, local_file_path)
+                    validation_path = local_file_path
+                else:
+                    # File doesn't exist, validation will handle this
+                    validation_path = local_file_path  # Will fail file_exists check
+            else:
+                validation_path = Path(storage_path)
 
-    # Generate report
-    report = generate_validation_report(run_date, landing_dir, table_results)
+            print(f"\nValidating {entity}...")
+            result = validate_entity(entity, validation_path, schema)
 
-    # Write report
-    report_path = write_validation_report(report, run_date, report_dir)
-    print(f"✓ Validation report written to: {report_path}")
+            # Update path in result to show storage location
+            result['path'] = storage.get_full_path(storage_path)
+            table_results.append(result)
 
-    # Print summary
-    print(f"\nSummary:")
-    print(f"  Entities checked: {report['summary']['entities_checked']}")
-    print(f"  Failed entities: {report['summary']['failed_entities']}")
-    print(f"  Total errors: {report['summary']['total_errors']}")
-    print(f"  Total warnings: {report['summary']['total_warnings']}")
-    print(f"  Status: {report['status'].upper()}")
+            # Print check results
+            for check_name, check_result in result['checks'].items():
+                status_symbol = "✓" if check_result['status'] == 'pass' else "✗"
+                print(f"  {status_symbol} {check_name}: {check_result['status']}")
+                if check_result['status'] == 'fail' and 'message' in check_result:
+                    print(f"    → {check_result['message']}")
 
-    # Determine exit code
-    if report['status'] == 'fail' and args.strict:
-        print("\n✗ Validation FAILED")
-        return 2
-    else:
-        print("\n✓ Validation PASSED")
-        return 0
+        print(f"\n{'-' * 80}")
+
+        # Generate report
+        landing_display = storage.get_full_path(landing_dir)
+        report = generate_validation_report(run_date, landing_display, table_results)
+
+        # Write report
+        report_path = write_validation_report(storage, report, run_date)
+        print(f"✓ Validation report written to: {report_path}")
+
+        # Print summary
+        print(f"\nSummary:")
+        print(f"  Entities checked: {report['summary']['entities_checked']}")
+        print(f"  Failed entities: {report['summary']['failed_entities']}")
+        print(f"  Total errors: {report['summary']['total_errors']}")
+        print(f"  Total warnings: {report['summary']['total_warnings']}")
+        print(f"  Status: {report['status'].upper()}")
+
+        # Determine exit code
+        if report['status'] == 'fail' and args.strict:
+            print("\n✗ Validation FAILED")
+            return 2
+        else:
+            print("\n✓ Validation PASSED")
+            return 0
+
+    finally:
+        # Clean up temp directory for S3
+        if temp_dir and Path(temp_dir).exists():
+            import shutil
+            shutil.rmtree(temp_dir)
 
 
 if __name__ == '__main__':

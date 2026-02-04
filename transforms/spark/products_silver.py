@@ -5,8 +5,14 @@ Products Silver Layer Transformation
 Reads validated products CSV from raw landing and produces cleaned, typed,
 deduplicated parquet output in the silver layer.
 
+Supports both local filesystem and AWS S3 storage.
+
 Usage:
+    # Local mode
     python transforms/spark/products_silver.py --run-date 2026-02-01
+
+    # S3 mode
+    python transforms/spark/products_silver.py --target s3 --s3-bucket my-bucket --s3-prefix cap --run-date 2026-02-01
 """
 
 import argparse
@@ -25,7 +31,9 @@ from utils import (
     add_quarantine_metadata,
     collect_entity_metrics,
     write_metrics,
-    trim_string_columns
+    trim_string_columns,
+    build_path,
+    StorageManager
 )
 
 
@@ -160,25 +168,65 @@ def main():
         default=True,
         help='Write metrics JSON (default: True)'
     )
+    parser.add_argument(
+        '--target',
+        type=str,
+        choices=['local', 's3'],
+        default='local',
+        help='Storage target: local filesystem or S3 (default: local)'
+    )
+    parser.add_argument(
+        '--s3-bucket',
+        type=str,
+        help='S3 bucket name (required when --target=s3)'
+    )
+    parser.add_argument(
+        '--s3-prefix',
+        type=str,
+        default='cap',
+        help='S3 object prefix for all data (default: cap)'
+    )
 
     args = parser.parse_args()
+
+    # Initialize storage manager
+    try:
+        storage = StorageManager(
+            target=args.target,
+            s3_bucket=args.s3_bucket,
+            s3_prefix=args.s3_prefix
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
 
     job_start = datetime.utcnow()
 
     print(f"Starting products silver transformation for run_date={args.run_date}")
-    print(f"Landing directory: {args.landing_dir}")
-    print(f"Silver directory: {args.silver_dir}")
+    print(f"Storage target: {args.target}")
+    if args.target == 's3':
+        print(f"Landing: s3://{args.s3_bucket}/{args.s3_prefix}/{args.landing_dir}")
+        print(f"Silver: s3://{args.s3_bucket}/{args.s3_prefix}/{args.silver_dir}")
+    else:
+        print(f"Landing directory: {args.landing_dir}")
+        print(f"Silver directory: {args.silver_dir}")
     print(f"Mode: {args.mode}")
     print("-" * 80)
 
-    # Create Spark session
-    spark = create_spark_session("ProductsSilverTransformation")
+    # Create Spark session with S3 support if needed
+    spark = create_spark_session("ProductsSilverTransformation", enable_s3=(args.target == 's3'))
 
     try:
-        # Input path
-        input_path = f"{args.landing_dir}/products/date={args.run_date}/products.csv"
+        # Build input path
+        input_path = build_path(
+            f"{args.landing_dir}/products/date={args.run_date}/products.csv",
+            args.target,
+            args.s3_bucket,
+            args.s3_prefix
+        )
 
-        if not Path(input_path).exists():
+        # For local, check if file exists
+        if args.target == 'local' and not Path(input_path).exists():
             print(f"ERROR: Input file not found: {input_path}", file=sys.stderr)
             return 1
 
@@ -202,9 +250,19 @@ def main():
         print(f"Quarantined rows: {quarantine_count:,}")
         print(f"Duplicates removed: {duplicates_removed:,}")
 
-        # Output paths
-        silver_output = f"{args.silver_dir}/products"
-        quarantine_output = f"{args.quarantine_dir}/products"
+        # Build output paths
+        silver_output = build_path(
+            f"{args.silver_dir}/products",
+            args.target,
+            args.s3_bucket,
+            args.s3_prefix
+        )
+        quarantine_output = build_path(
+            f"{args.quarantine_dir}/products",
+            args.target,
+            args.s3_bucket,
+            args.s3_prefix
+        )
 
         # Write silver parquet
         print(f"\nWriting silver data to: {silver_output}/date={args.run_date}/")
@@ -233,7 +291,7 @@ def main():
                 job_end=job_end
             )
 
-            metrics_path = write_metrics(args.run_date, [metrics])
+            metrics_path = write_metrics(storage, args.run_date, [metrics])
             print(f"\n✓ Metrics written to: {metrics_path}")
 
         print(f"\n✓ Products silver transformation completed successfully")

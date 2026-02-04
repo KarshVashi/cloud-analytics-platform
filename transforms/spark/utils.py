@@ -3,40 +3,85 @@ Shared utilities for Spark transformations.
 
 Provides common functions for Spark session creation, metrics collection,
 and data quality operations.
+
+Supports both local filesystem and AWS S3 storage.
 """
 
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from pyspark.sql import SparkSession, DataFrame
 from pyspark.sql.functions import col, lit, current_timestamp
 
+# Add ingestion/src to path for storage_utils
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'ingestion' / 'src'))
+from storage_utils import StorageManager
 
-def create_spark_session(app_name: str = "SilverTransformation") -> SparkSession:
+
+def create_spark_session(app_name: str = "SilverTransformation", enable_s3: bool = False) -> SparkSession:
     """
-    Create a local Spark session.
+    Create a Spark session with optional S3 support.
 
     Args:
         app_name: Name of the Spark application
+        enable_s3: Enable S3/S3A support (requires hadoop-aws packages)
 
     Returns:
-        SparkSession configured for local execution
+        SparkSession configured for local execution with optional S3 access
     """
-    spark = (
+    builder = (
         SparkSession.builder
         .appName(app_name)
         .master("local[*]")
         .config("spark.sql.adaptive.enabled", "true")
         .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
-        .getOrCreate()
     )
+
+    # Add S3 configuration if enabled
+    if enable_s3:
+        builder = (
+            builder
+            .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
+            .config("spark.hadoop.fs.s3a.aws.credentials.provider",
+                   "com.amazonaws.auth.DefaultAWSCredentialsProviderChain")
+        )
+
+    spark = builder.getOrCreate()
 
     # Set log level to reduce noise
     spark.sparkContext.setLogLevel("WARN")
 
     return spark
+
+
+def build_path(base_path: str, target: str, s3_bucket: Optional[str] = None, s3_prefix: Optional[str] = None) -> str:
+    """
+    Build storage path based on target (local or S3).
+
+    Args:
+        base_path: Base path (e.g., 'data/raw_landing/customers')
+        target: 'local' or 's3'
+        s3_bucket: S3 bucket name (required if target='s3')
+        s3_prefix: S3 prefix (e.g., 'cap')
+
+    Returns:
+        Full path (local or s3a://)
+    """
+    if target == 's3':
+        if not s3_bucket:
+            raise ValueError("s3_bucket required when target='s3'")
+        # Use s3a:// for Spark
+        prefix = s3_prefix.rstrip('/') if s3_prefix else ''
+        base_path = base_path.lstrip('/')
+        if prefix:
+            return f"s3a://{s3_bucket}/{prefix}/{base_path}"
+        else:
+            return f"s3a://{s3_bucket}/{base_path}"
+    else:
+        return base_path
 
 
 def write_parquet_partition(
@@ -123,32 +168,33 @@ def collect_entity_metrics(
 
 
 def write_metrics(
+    storage: StorageManager,
     run_date: str,
     entity_metrics: List[Dict[str, Any]],
     status: str = "success"
-) -> Path:
+) -> str:
     """
-    Write metrics JSON file.
+    Write metrics JSON file using storage manager.
 
     Args:
+        storage: StorageManager instance
         run_date: Run date in YYYY-MM-DD format
         entity_metrics: List of entity metrics dictionaries
         status: Overall job status
 
     Returns:
-        Path to written metrics file
+        Full path to written metrics file
     """
-    metrics_dir = Path('observability/runs') / f"run_date={run_date}"
-    metrics_dir.mkdir(parents=True, exist_ok=True)
-
-    metrics_path = metrics_dir / 'silver_metrics.json'
+    metrics_path = f"observability/runs/run_date={run_date}/silver_metrics.json"
 
     # Load existing metrics if they exist
     existing_entities = []
-    if metrics_path.exists():
-        with open(metrics_path, 'r') as f:
-            existing_data = json.load(f)
+    if storage.exists(metrics_path):
+        try:
+            existing_data = storage.read_json(metrics_path)
             existing_entities = existing_data.get('entities', [])
+        except Exception:
+            pass  # If read fails, start fresh
 
     # Merge with new metrics (replace if entity already exists)
     entity_names = {m['entity'] for m in entity_metrics}
@@ -162,10 +208,14 @@ def write_metrics(
         'status': status
     }
 
-    with open(metrics_path, 'w') as f:
-        json.dump(metrics, f, indent=2)
+    # For local storage, ensure directory exists
+    if storage.target == 'local':
+        Path(f"observability/runs/run_date={run_date}").mkdir(parents=True, exist_ok=True)
 
-    return metrics_path
+    # Write metrics
+    storage.write_json(metrics, metrics_path)
+
+    return storage.get_full_path(metrics_path)
 
 
 def trim_string_columns(df: DataFrame) -> DataFrame:

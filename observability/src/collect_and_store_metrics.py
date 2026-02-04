@@ -5,8 +5,15 @@ Collect and Store Metrics Script
 Reads pipeline run artifacts (JSON files) and stores aggregated metrics
 in the DuckDB metrics store for queryability and trend analysis.
 
+Supports both local filesystem and AWS S3 storage for reading artifacts.
+The DuckDB metrics store always remains local.
+
 Usage:
+    # Local mode
     python observability/src/collect_and_store_metrics.py --run-date 2026-02-01
+
+    # S3 mode
+    python observability/src/collect_and_store_metrics.py --target s3 --s3-bucket my-bucket --s3-prefix cap --run-date 2026-02-01
 """
 
 import argparse
@@ -18,15 +25,17 @@ from typing import Dict, Any, Optional
 
 from metrics_store import MetricsStore
 
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'ingestion' / 'src'))
+from storage_utils import StorageManager
 
-def load_json_artifact(artifact_path: Path) -> Optional[Dict[str, Any]]:
-    """Load JSON artifact if it exists."""
-    if not artifact_path.exists():
+
+def load_json_artifact(storage: StorageManager, artifact_path: str) -> Optional[Dict[str, Any]]:
+    """Load JSON artifact from storage if it exists."""
+    if not storage.exists(artifact_path):
         return None
 
     try:
-        with open(artifact_path, 'r') as f:
-            return json.load(f)
+        return storage.read_json(artifact_path)
     except Exception as e:
         print(f"Warning: Failed to load {artifact_path}: {e}")
         return None
@@ -122,19 +131,19 @@ def extract_dbt_metrics(dbt_results_path: Path) -> Dict[str, Any]:
     return metrics
 
 
-def collect_metrics(run_date: str, runs_dir: Path, dbt_target_dir: Path) -> Dict[str, Any]:
+def collect_metrics(storage: StorageManager, run_date: str, dbt_target_dir: Path) -> Dict[str, Any]:
     """
     Collect metrics from all pipeline artifacts.
 
     Args:
+        storage: StorageManager instance
         run_date: Run date in YYYY-MM-DD format
-        runs_dir: Path to observability/runs directory
-        dbt_target_dir: Path to dbt target directory
+        dbt_target_dir: Path to dbt target directory (always local)
 
     Returns:
         Dictionary with all metrics
     """
-    run_date_dir = runs_dir / f"run_date={run_date}"
+    run_prefix = f"observability/runs/run_date={run_date}"
 
     # Initialize metrics with run date and timestamps
     metrics = {
@@ -143,16 +152,16 @@ def collect_metrics(run_date: str, runs_dir: Path, dbt_target_dir: Path) -> Dict
         'updated_ts_utc': datetime.utcnow().isoformat()
     }
 
-    # Load artifacts
-    ingestion_manifest = load_json_artifact(run_date_dir / 'ingestion_manifest.json')
-    validation_report = load_json_artifact(run_date_dir / 'raw_validation_report.json')
-    silver_data = load_json_artifact(run_date_dir / 'silver_metrics.json')
+    # Load artifacts via storage manager
+    ingestion_manifest = load_json_artifact(storage, f"{run_prefix}/ingestion_manifest.json")
+    validation_report = load_json_artifact(storage, f"{run_prefix}/raw_validation_report.json")
+    silver_data = load_json_artifact(storage, f"{run_prefix}/silver_metrics.json")
 
     # Extract metrics from each stage
     metrics.update(extract_ingestion_metrics(ingestion_manifest))
     metrics.update(extract_validation_metrics(validation_report))
     metrics.update(extract_silver_metrics(silver_data))
-    metrics.update(extract_dbt_metrics(dbt_target_dir))
+    metrics.update(extract_dbt_metrics(dbt_target_dir))  # dbt artifacts are always local
 
     # Overall pipeline status
     if validation_report and validation_report.get('status') == 'fail':
@@ -177,12 +186,6 @@ def main():
         help='Run date in YYYY-MM-DD format'
     )
     parser.add_argument(
-        '--runs-dir',
-        type=str,
-        default='observability/runs',
-        help='Observability runs directory (default: observability/runs)'
-    )
-    parser.add_argument(
         '--dbt-target-dir',
         type=str,
         default='warehouse/dbt/target',
@@ -194,21 +197,49 @@ def main():
         default='observability/metrics.duckdb',
         help='Metrics database path (default: observability/metrics.duckdb)'
     )
+    parser.add_argument(
+        '--target',
+        type=str,
+        choices=['local', 's3'],
+        default='local',
+        help='Storage target for reading artifacts (default: local)'
+    )
+    parser.add_argument(
+        '--s3-bucket',
+        type=str,
+        help='S3 bucket name (required when --target=s3)'
+    )
+    parser.add_argument(
+        '--s3-prefix',
+        type=str,
+        default='cap',
+        help='S3 object prefix for all data (default: cap)'
+    )
 
     args = parser.parse_args()
 
-    runs_dir = Path(args.runs_dir)
+    # Initialize storage manager
+    try:
+        storage = StorageManager(
+            target=args.target,
+            s3_bucket=args.s3_bucket,
+            s3_prefix=args.s3_prefix
+        )
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
     dbt_target_dir = Path(args.dbt_target_dir)
 
     print(f"Collecting metrics for run_date={args.run_date}")
-    print(f"Runs directory: {runs_dir}")
-    print(f"Metrics DB: {args.metrics_db}")
+    print(f"Storage target: {args.target}")
+    print(f"Metrics DB: {args.metrics_db} (local)")
     print("-" * 80)
 
     try:
         # Collect metrics
         print("Collecting metrics from artifacts...")
-        metrics = collect_metrics(args.run_date, runs_dir, dbt_target_dir)
+        metrics = collect_metrics(storage, args.run_date, dbt_target_dir)
 
         # Initialize store and upsert
         print("Storing metrics in DuckDB...")

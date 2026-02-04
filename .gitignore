@@ -1,0 +1,101 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Environment Variables
+.env
+.env.local
+
+# Airflow
+orchestration/airflow/logs/
+orchestration/airflow/airflow.db
+orchestration/airflow/airflow.cfg
+orchestration/airflow/webserver_config.py
+orchestration/airflow/unittests.cfg
+airflow-webserver.pid
+
+# dbt
+warehouse/dbt/target/
+warehouse/dbt/dbt_packages/
+warehouse/dbt/logs/
+warehouse/dbt/.user.yml
+
+# Data (keep structure, ignore data files)
+data/raw_landing/**/*.csv
+data/raw_landing/**/*.parquet
+data/silver/**/*.parquet
+data/gold/**/*.db
+data/gold/**/*.parquet
+data/raw/**/*.csv
+data/silver/
+
+# Observability runs (keep recent, ignore old)
+observability/runs/**/*.json
+
+# Great Expectations
+great_expectations/uncommitted/
+great_expectations/.ge_store_backend_id
+
+# Spark
+spark-warehouse/
+derby.log
+metastore_db/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Logs
+*.log
+logs/
+
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/.terraform.lock.hcl
+infra/terraform/crash.log
+
+# OS
+Thumbs.db
+
+# Temporary files
+temp.txt
+*.tmp
