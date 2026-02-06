@@ -1,0 +1,24 @@
+# Pipeline Configuration
+#
+# Environments are selected via the PIPELINE_ENV environment variable (default: dev).
+# Each environment provides base values. Overrides are applied in this order
+# (highest priority first):
+#   1. dag_run.conf  (manual trigger payload)
+#   2. Airflow Variables  (storage_target, s3_bucket, s3_prefix)
+#   3. Environment variables  (PIPELINE_TARGET, S3_BUCKET, S3_PREFIX)
+#   4. Values below (per-environment defaults)
+
+default:
+  target: local
+  s3_bucket: ""
+  s3_prefix: "cap"
+
+dev:
+  target: local
+  s3_bucket: ""
+  s3_prefix: "cap"
+
+prod:
+  target: s3
+  s3_bucket: ""       # Must be set via env var, Airflow Variable, or dag_run.conf
+  s3_prefix: "cap"

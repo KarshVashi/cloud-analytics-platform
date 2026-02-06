@@ -1,0 +1,99 @@
+version: '3.8'
+
+# ---------------------------------------------------------------------------
+# Cloud Analytics Platform — Airflow
+# ---------------------------------------------------------------------------
+# Start:   cd orchestration/airflow && docker compose up -d
+# Logs:    docker compose logs -f webserver
+# Stop:    docker compose down
+#
+# AWS credentials are mounted read-only from the host ~/.aws directory.
+# To use env-var credentials instead, uncomment the AWS_* variables below
+# and remove the ~/.aws volume mount.
+# ---------------------------------------------------------------------------
+
+x-common-settings: &common
+  image: apache/airflow:2.8.0
+  environment:
+    # --- Airflow basics ---
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_FOLDER: /usr/local/airflow/dags
+    AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+    AIRFLOW__LOGGING__BASE_LOG_FOLDER: /usr/local/airflow/logs
+
+    # --- Pipeline target config (read by resolve_config task) ---
+    PIPELINE_TARGET: "${PIPELINE_TARGET:-local}"
+    S3_BUCKET: "${S3_BUCKET:-}"
+    S3_PREFIX: "${S3_PREFIX:-cap}"
+    PIPELINE_ENV: "${PIPELINE_ENV:-dev}"
+
+    # --- AWS region (required for S3 operations) ---
+    AWS_DEFAULT_REGION: "${AWS_DEFAULT_REGION:-us-east-1}"
+
+    # --- Uncomment these to pass credentials via env vars instead of ~/.aws ---
+    # AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID}"
+    # AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY}"
+    # AWS_SESSION_TOKEN: "${AWS_SESSION_TOKEN}"
+
+  volumes:
+    # DAGs directory
+    - ../../dags:/usr/local/airflow/dags:ro
+    # Project root (scripts need access to the full repo)
+    - ../../../:/usr/local/airflow/project:ro
+    # AWS credentials (read-only mount from host)
+    - ${HOME}/.aws:/root/.aws:ro
+  depends_on:
+    - db
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  webserver:
+    <<: *common
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *common
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: "postgresql://airflow:airflow@db:5432/airflow"
+    command: webserver
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail http://localhost:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  scheduler:
+    <<: *common
+    environment:
+      <<: *common
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: "postgresql://airflow:airflow@db:5432/airflow"
+    command: scheduler
+
+  init:
+    <<: *common
+    environment:
+      <<: *common
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: "postgresql://airflow:airflow@db:5432/airflow"
+    command: >
+      bash -c "
+        airflow db migrate &&
+        airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@local
+      "
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
