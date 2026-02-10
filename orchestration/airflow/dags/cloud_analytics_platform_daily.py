@@ -16,12 +16,13 @@ Pipeline Flow:
         >> ingest_raw_to_landing
         >> validate_raw_landing
         >> [spark_customers, spark_products, spark_orders]   (parallel)
-        >> branch_dbt
-            |-- [local] >> dbt_run >> dbt_test --+
-            |-- [s3]    >> skip_dbt -------------+
-                                                 >> collect_and_store_metrics
-                                                 >> anomaly_checks
-                                                 >> publish_run_summary
+        >> dbt_run
+        >> dbt_test
+        >> collect_and_store_metrics
+        >> anomaly_checks
+        >> publish_run_summary
+
+dbt now supports both local and S3 modes via DuckDB httpfs extension.
 """
 
 import logging
@@ -33,8 +34,7 @@ import yaml
 from airflow import DAG
 from airflow.models import Variable
 from airflow.operators.bash import BashOperator
-from airflow.operators.python import BranchPythonOperator, PythonOperator
-from airflow.utils.trigger_rule import TriggerRule
+from airflow.operators.python import PythonOperator
 
 # ---------------------------------------------------------------------------
 # Project root — resolves correctly inside Docker or when run locally
@@ -128,26 +128,14 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
     ti.xcom_push(key="run_date", value=run_date)
     ti.xcom_push(key="target",   value=config["target"])
     ti.xcom_push(key="s3_args",  value=s3_args)
+    ti.xcom_push(key="s3_bucket", value=config.get("s3_bucket", ""))
+    ti.xcom_push(key="s3_prefix", value=config.get("s3_prefix", "cap"))
 
     logger.info(
-        "Resolved: target=%s  run_date=%s  s3_args='%s'",
-        config["target"], run_date, s3_args,
+        "Resolved: target=%s  run_date=%s  s3_bucket=%s  s3_prefix=%s",
+        config["target"], run_date, config.get("s3_bucket", ""), config.get("s3_prefix", "cap"),
     )
     return config
-
-
-# ---------------------------------------------------------------------------
-# Callable: branch_dbt  (BranchPythonOperator)
-# ---------------------------------------------------------------------------
-
-def branch_dbt_fn(ti, **kwargs):
-    """Route to dbt_run (local) or skip_dbt (s3)."""
-    target = ti.xcom_pull(task_ids="resolve_config", key="target")
-    if target == "s3":
-        logger.info("target=s3 — dbt reads local parquet only; skipping dbt tasks")
-        return "skip_dbt"
-    logger.info("target=local — proceeding with dbt run + test")
-    return "dbt_run"
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +154,9 @@ default_args = {
 # Jinja fragments — rendered per-task at execution time from XCom
 RUN_DATE = "{{ task_instance.xcom_pull('resolve_config', key='run_date') }}"
 S3_ARGS  = "{{ task_instance.xcom_pull('resolve_config', key='s3_args') }}"
+TARGET = "{{ task_instance.xcom_pull('resolve_config', key='target') }}"
+S3_BUCKET = "{{ task_instance.xcom_pull('resolve_config', key='s3_bucket') }}"
+S3_PREFIX = "{{ task_instance.xcom_pull('resolve_config', key='s3_prefix') }}"
 
 with DAG(
     dag_id="cloud_analytics_platform_daily",
@@ -259,19 +250,16 @@ with DAG(
     )
 
     # ---------------------------------------------------------------
-    # 5  dbt  (branch: run locally OR skip when target=s3)
+    # 5  dbt  (target-aware: reads from local or S3 via DuckDB httpfs)
     # ---------------------------------------------------------------
-    branch_dbt = BranchPythonOperator(
-        task_id="branch_dbt",
-        python_callable=branch_dbt_fn,
-    )
-
     dbt_run = BashOperator(
         task_id="dbt_run",
         bash_command=(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
-            f"{VENV_BIN}/dbt run"
+            f"{VENV_BIN}/dbt run "
+            f"--vars '{{storage_target: \"{TARGET}\", "
+            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
         ),
     )
 
@@ -280,15 +268,9 @@ with DAG(
         bash_command=(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
-            f"{VENV_BIN}/dbt test"
-        ),
-    )
-
-    skip_dbt = BashOperator(
-        task_id="skip_dbt",
-        bash_command=(
-            'echo "dbt skipped — target=s3; '
-            'dbt is not yet configured to read silver parquet from S3"'
+            f"{VENV_BIN}/dbt test "
+            f"--vars '{{storage_target: \"{TARGET}\", "
+            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
         ),
     )
 
@@ -297,7 +279,6 @@ with DAG(
     # ---------------------------------------------------------------
     collect_and_store_metrics = BashOperator(
         task_id="collect_and_store_metrics",
-        trigger_rule=TriggerRule.NONE_FAILED_OR_SKIPPED,
         bash_command=(
             f"cd {PROJECT_ROOT} && "
             f"{VENV_BIN}/python observability/src/collect_and_store_metrics.py "
@@ -329,23 +310,15 @@ with DAG(
     # ---------------------------------------------------------------
     # Dependency wiring
     # ---------------------------------------------------------------
-    # Linear head
     (
         resolve_config
         >> generate_daily_orders
         >> ingest_raw_to_landing
         >> validate_raw_landing
         >> [spark_customers, spark_products, spark_orders]
-        >> branch_dbt
-    )
-
-    # dbt branch edges
-    branch_dbt >> dbt_run >> dbt_test >> collect_and_store_metrics
-    branch_dbt >> skip_dbt           >> collect_and_store_metrics
-
-    # Linear tail
-    (
-        collect_and_store_metrics
+        >> dbt_run
+        >> dbt_test
+        >> collect_and_store_metrics
         >> anomaly_checks
         >> publish_run_summary
     )

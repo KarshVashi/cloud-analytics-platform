@@ -11,4 +11,4 @@ SELECT
     CAST(quantity AS INTEGER) AS quantity,
     CAST(order_timestamp AS TIMESTAMP) AS order_timestamp,
     CAST(order_date AS DATE) AS order_date
-FROM read_parquet('/Users/karsh/projects_2026/cloud-analytics-platform/data/silver/orders/**/*.parquet')
+FROM read_parquet('{{ silver_parquet_path("orders") }}')
