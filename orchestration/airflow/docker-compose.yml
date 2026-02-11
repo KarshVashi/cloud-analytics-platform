@@ -40,6 +40,8 @@ x-common-volumes: &common-volumes
   - ../../:/usr/local/airflow/project:ro
   # AWS credentials (read-only mount from host)
   - ${HOME}/.aws:/root/.aws:ro
+  # Logs directory (writable)
+  - airflow-logs:/usr/local/airflow/logs
 
 services:
   db:
@@ -57,7 +59,10 @@ services:
       retries: 5
 
   webserver:
-    image: apache/airflow:2.8.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cloud-analytics-airflow:latest
     ports:
       - "8081:8080"
     environment:
@@ -77,7 +82,7 @@ services:
       retries: 3
 
   scheduler:
-    image: apache/airflow:2.8.0
+    image: cloud-analytics-airflow:latest
     environment:
       <<: *common-env
       AIRFLOW__CORE__SQL_ALCHEMY_CONN: "postgresql://airflow:airflow@db:5432/airflow"
@@ -87,7 +92,7 @@ services:
     command: scheduler
 
   init:
-    image: apache/airflow:2.8.0
+    image: cloud-analytics-airflow:latest
     environment:
       <<: *common-env
       AIRFLOW__CORE__SQL_ALCHEMY_CONN: "postgresql://airflow:airflow@db:5432/airflow"
@@ -103,3 +108,4 @@ services:
 
 volumes:
   pgdata:
+  airflow-logs:

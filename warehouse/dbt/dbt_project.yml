@@ -16,6 +16,10 @@ clean-targets:
   - "target"
   - "dbt_packages"
 
+# Run S3 setup before models execute (no-op in local mode)
+on-run-start:
+  - "{{ setup_duckdb_s3() }}"
+
 models:
   analytics_platform:
     +materialized: table

@@ -11,4 +11,4 @@ SELECT
     LOWER(TRIM(email)) AS email,
     TRIM(country) AS country,
     CAST(signup_date AS DATE) AS signup_date
-FROM read_parquet('/Users/karsh/projects_2026/cloud-analytics-platform/data/silver/customers/**/*.parquet')
+FROM read_parquet('{{ silver_parquet_path("customers") }}')
