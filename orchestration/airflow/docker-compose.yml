@@ -36,12 +36,12 @@ x-common-env: &common-env
 x-common-volumes: &common-volumes
   # DAGs directory
   - ./dags:/usr/local/airflow/dags:ro
-  # Project root (scripts need access to the full repo)
-  - ../../:/usr/local/airflow/project:ro
+  # Project root (writable — pipeline writes to data/raw, data/silver, etc.)
+  - ../../:/usr/local/airflow/project
   # AWS credentials (read-only mount from host)
-  - ${HOME}/.aws:/root/.aws:ro
+  - ${HOME}/.aws:/home/airflow/.aws:ro
   # Logs directory (writable)
-  - airflow-logs:/usr/local/airflow/logs
+  - ./logs:/usr/local/airflow/logs
 
 services:
   db:
@@ -108,4 +108,3 @@ services:
 
 volumes:
   pgdata:
-  airflow-logs:

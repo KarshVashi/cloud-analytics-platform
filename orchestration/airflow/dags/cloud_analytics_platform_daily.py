@@ -27,6 +27,7 @@ dbt now supports both local and S3 modes via DuckDB httpfs extension.
 
 import logging
 import os
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -45,7 +46,9 @@ PROJECT_ROOT = (
     if _DOCKER_ROOT.exists()
     else Path(__file__).resolve().parent.parent.parent.parent.absolute()
 )
-VENV_BIN   = PROJECT_ROOT / "venv" / "bin"
+# Use the running interpreter — works in both local venv and Docker
+_venv_python = PROJECT_ROOT / "venv" / "bin" / "python"
+PYTHON_BIN = str(_venv_python) if _venv_python.exists() else sys.executable
 CONFIG_PATH = PROJECT_ROOT / "config" / "pipeline_config.yaml"
 
 logger = logging.getLogger(__name__)
@@ -184,7 +187,7 @@ with DAG(
         task_id="generate_daily_orders",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python data_generator/generate_daily_orders.py "
+            f"{PYTHON_BIN} data_generator/generate_daily_orders.py "
             f"--run-date {RUN_DATE} "
             "--num-orders 500"
         ),
@@ -197,7 +200,7 @@ with DAG(
         task_id="ingest_raw_to_landing",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python ingestion/src/ingest_raw_to_landing.py "
+            f"{PYTHON_BIN} ingestion/src/ingest_raw_to_landing.py "
             f"--run-date {RUN_DATE} --overwrite "
             f"{S3_ARGS}"
         ),
@@ -210,7 +213,7 @@ with DAG(
         task_id="validate_raw_landing",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python ingestion/src/validate_raw_landing.py "
+            f"{PYTHON_BIN} ingestion/src/validate_raw_landing.py "
             f"--run-date {RUN_DATE} "
             f"{S3_ARGS}"
         ),
@@ -223,7 +226,7 @@ with DAG(
         task_id="spark_customers_silver",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python transforms/spark/customers_silver.py "
+            f"{PYTHON_BIN} transforms/spark/customers_silver.py "
             f"--run-date {RUN_DATE} --mode overwrite "
             f"{S3_ARGS}"
         ),
@@ -233,7 +236,7 @@ with DAG(
         task_id="spark_products_silver",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python transforms/spark/products_silver.py "
+            f"{PYTHON_BIN} transforms/spark/products_silver.py "
             f"--run-date {RUN_DATE} --mode overwrite "
             f"{S3_ARGS}"
         ),
@@ -243,7 +246,7 @@ with DAG(
         task_id="spark_orders_silver",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python transforms/spark/orders_silver.py "
+            f"{PYTHON_BIN} transforms/spark/orders_silver.py "
             f"--run-date {RUN_DATE} --mode overwrite "
             f"{S3_ARGS}"
         ),
@@ -257,7 +260,7 @@ with DAG(
         bash_command=(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
-            f"{VENV_BIN}/dbt run "
+            "dbt run "
             f"--vars '{{storage_target: \"{TARGET}\", "
             f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
         ),
@@ -268,7 +271,7 @@ with DAG(
         bash_command=(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
-            f"{VENV_BIN}/dbt test "
+            "dbt test "
             f"--vars '{{storage_target: \"{TARGET}\", "
             f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
         ),
@@ -281,7 +284,7 @@ with DAG(
         task_id="collect_and_store_metrics",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python observability/src/collect_and_store_metrics.py "
+            f"{PYTHON_BIN} observability/src/collect_and_store_metrics.py "
             f"--run-date {RUN_DATE} "
             f"{S3_ARGS}"
         ),
@@ -291,7 +294,7 @@ with DAG(
         task_id="anomaly_checks",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python observability/src/anomaly_checks.py "
+            f"{PYTHON_BIN} observability/src/anomaly_checks.py "
             f"--run-date {RUN_DATE} --lookback-days 7 "
             f"{S3_ARGS}"
         ),
@@ -301,7 +304,7 @@ with DAG(
         task_id="publish_run_summary",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python observability/src/publish_run_summary.py "
+            f"{PYTHON_BIN} observability/src/publish_run_summary.py "
             f"--run-date {RUN_DATE} --status success "
             f"{S3_ARGS}"
         ),
