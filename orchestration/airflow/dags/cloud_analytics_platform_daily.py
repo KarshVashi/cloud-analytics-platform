@@ -104,6 +104,9 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
 
     # --- Layer 3: dag_run.conf (highest priority) ---
     conf = dag_run.conf or {}
+    # Accept both 'pipeline_target' and 'target' as the target key
+    if "pipeline_target" in conf:
+        config["target"] = conf["pipeline_target"]
     for key in ("target", "s3_bucket", "s3_prefix"):
         if key in conf:
             config[key] = conf[key]
