@@ -3,7 +3,5 @@ analytics_platform:
   outputs:
     dev:
       type: duckdb
-      path: '/Users/karsh/projects_2026/cloud-analytics-platform/warehouse/dbt/analytics.duckdb'
+      path: 'analytics.duckdb'
       threads: 4
-      extensions:
-        - parquet
