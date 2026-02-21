@@ -1,7 +1,6 @@
 {{
     config(
-        materialized='incremental',
-        unique_key='order_id'
+        materialized='table'
     )
 }}
 
@@ -17,8 +16,3 @@ SELECT
 FROM {{ ref('stg_orders') }} o
 JOIN {{ ref('stg_products') }} p
     ON o.product_id = p.product_id
-
-{% if is_incremental() %}
--- Only process new orders (orders after the latest order_date in the table)
-WHERE o.order_date > (SELECT COALESCE(MAX(order_date), DATE '1900-01-01') FROM {{ this }})
-{% endif %}
