@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Lint & Format
+  # ---------------------------------------------------------------------------
+  lint:
+    name: Lint & Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install linters
+        run: pip install ruff==0.1.9 black==23.12.1
+
+      - name: ruff check
+        run: ruff check .
+
+      - name: black check
+        run: black --check .
+
+  # ---------------------------------------------------------------------------
+  # 2. Unit Tests
+  # ---------------------------------------------------------------------------
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: |
+          pip install \
+            pytest==7.4.3 \
+            pytest-mock==3.12.0 \
+            pandas==2.1.4 \
+            pyarrow==14.0.2 \
+            pyyaml==6.0.1 \
+            click==8.1.7 \
+            boto3==1.34.19 \
+            boto3==1.34.19 \
+            python-dateutil==2.8.2
+
+      - name: Run pytest
+        run: pytest ingestion/tests/ -q --tb=short
+
+  # ---------------------------------------------------------------------------
+  # 3. dbt compile (DuckDB, local mode, no data required)
+  # ---------------------------------------------------------------------------
+  dbt-compile:
+    name: dbt Compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dbt
+        run: pip install dbt-core==1.7.4 dbt-duckdb==1.7.1 duckdb==1.1.3 "protobuf<5"
+
+      - name: dbt deps
+        working-directory: warehouse/dbt
+        run: |
+          export DBT_PROFILES_DIR=$(pwd)
+          dbt deps
+
+      - name: dbt debug
+        working-directory: warehouse/dbt
+        run: |
+          export DBT_PROFILES_DIR=$(pwd)
+          dbt debug
+
+      - name: dbt compile
+        working-directory: warehouse/dbt
+        run: |
+          export DBT_PROFILES_DIR=$(pwd)
+          dbt compile
+
+  # ---------------------------------------------------------------------------
+  # 4. Terraform fmt + validate (no AWS credentials needed)
+  # ---------------------------------------------------------------------------
+  terraform:
+    name: Terraform Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: terraform fmt check
+        working-directory: infra/terraform
+        run: terraform fmt -check -recursive
+
+      - name: terraform init (no backend)
+        working-directory: infra/terraform
+        run: terraform init -backend=false
+
+      - name: terraform validate
+        working-directory: infra/terraform
+        run: terraform validate
+
+  # ---------------------------------------------------------------------------
+  # 5. Airflow DAG import check
+  # ---------------------------------------------------------------------------
+  dag-syntax:
+    name: DAG Import Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Airflow (constrained for speed)
+        run: |
+          pip install apache-airflow==2.8.0 pyyaml==6.0.1 \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.8.0/constraints-3.11.txt"
+
+      - name: Check DAG imports
+        run: python orchestration/airflow/scripts/check_dag_imports.py

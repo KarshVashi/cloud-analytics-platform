@@ -9,23 +9,29 @@ Tests the raw to landing ingestion workflow including:
 - Manifest generation
 """
 
-import json
 import sys
 from pathlib import Path
 
 import pytest
 
 # Add src to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent / 'src'))
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from ingest_raw_to_landing import (
-    derive_entity_name,
-    get_csv_metadata,
-    ensure_partition_directory,
     copy_file_to_landing,
+    derive_entity_name,
+    ensure_partition_directory,
     generate_manifest,
-    validate_inputs
+    get_csv_metadata,
+    validate_inputs,
 )
+from storage_utils import StorageManager
+
+
+@pytest.fixture
+def local_storage():
+    """Local StorageManager instance for unit tests (no S3 required)."""
+    return StorageManager(target="local")
 
 
 @pytest.fixture
@@ -76,18 +82,18 @@ class TestGetCSVMetadata:
         """Test extracting metadata from valid CSV."""
         metadata = get_csv_metadata(sample_csv)
 
-        assert metadata['rows'] == 3
-        assert metadata['columns'] == ['customer_id', 'first_name', 'last_name', 'email']
-        assert metadata['bytes'] > 0
-        assert isinstance(metadata['bytes'], int)
+        assert metadata["rows"] == 3
+        assert metadata["columns"] == ["customer_id", "first_name", "last_name", "email"]
+        assert metadata["bytes"] > 0
+        assert isinstance(metadata["bytes"], int)
 
     def test_get_metadata_empty_csv(self, empty_csv):
         """Test extracting metadata from CSV with only header."""
         metadata = get_csv_metadata(empty_csv)
 
-        assert metadata['rows'] == 0
-        assert metadata['columns'] == ['id', 'name', 'value']
-        assert metadata['bytes'] > 0
+        assert metadata["rows"] == 0
+        assert metadata["columns"] == ["id", "name", "value"]
+        assert metadata["bytes"] > 0
 
     def test_get_metadata_nonexistent_file(self, tmp_path):
         """Test that nonexistent file raises error."""
@@ -100,71 +106,72 @@ class TestGetCSVMetadata:
 class TestEnsurePartitionDirectory:
     """Test partition directory creation and validation."""
 
-    def test_create_new_partition(self, tmp_path):
+    def test_create_new_partition(self, tmp_path, local_storage):
         """Test creating a new partition directory."""
-        landing_dir = tmp_path / "landing"
-        partition_dir = ensure_partition_directory(
-            landing_dir, "customers", "2026-02-01", overwrite=False
+        landing_dir = str(tmp_path / "landing")
+        partition_path = ensure_partition_directory(
+            local_storage, landing_dir, "customers", "2026-02-01", overwrite=False
         )
 
+        partition_dir = Path(partition_path)
         assert partition_dir.exists()
         assert partition_dir.is_dir()
         assert str(partition_dir).endswith("customers/date=2026-02-01")
 
-    def test_overwrite_existing_partition(self, tmp_path):
+    def test_overwrite_existing_partition(self, tmp_path, local_storage):
         """Test overwriting an existing partition."""
-        landing_dir = tmp_path / "landing"
+        landing_dir = str(tmp_path / "landing")
 
         # Create initial partition with a file
-        partition_dir = ensure_partition_directory(
-            landing_dir, "customers", "2026-02-01", overwrite=False
+        partition_path = ensure_partition_directory(
+            local_storage, landing_dir, "customers", "2026-02-01", overwrite=False
         )
-        test_file = partition_dir / "test.txt"
+        test_file = Path(partition_path) / "test.txt"
         test_file.write_text("old data")
 
         # Overwrite
-        new_partition_dir = ensure_partition_directory(
-            landing_dir, "customers", "2026-02-01", overwrite=True
+        new_partition_path = ensure_partition_directory(
+            local_storage, landing_dir, "customers", "2026-02-01", overwrite=True
         )
 
-        assert new_partition_dir.exists()
+        assert Path(new_partition_path).exists()
         assert not test_file.exists()  # Old file should be gone
 
-    def test_existing_partition_without_overwrite(self, tmp_path):
+    def test_existing_partition_without_overwrite(self, tmp_path, local_storage):
         """Test that existing partition raises error without overwrite flag."""
-        landing_dir = tmp_path / "landing"
+        landing_dir = str(tmp_path / "landing")
 
         # Create partition
         ensure_partition_directory(
-            landing_dir, "customers", "2026-02-01", overwrite=False
+            local_storage, landing_dir, "customers", "2026-02-01", overwrite=False
         )
 
         # Try to create again without overwrite
         with pytest.raises(FileExistsError, match="Partition already exists"):
             ensure_partition_directory(
-                landing_dir, "customers", "2026-02-01", overwrite=False
+                local_storage, landing_dir, "customers", "2026-02-01", overwrite=False
             )
 
 
 class TestCopyFileToLanding:
     """Test file copying with metadata capture."""
 
-    def test_copy_file_success(self, sample_csv, tmp_path):
+    def test_copy_file_success(self, sample_csv, tmp_path, local_storage):
         """Test successful file copy with metadata."""
         partition_dir = tmp_path / "landing" / "customers" / "date=2026-02-01"
         partition_dir.mkdir(parents=True)
 
-        result = copy_file_to_landing(sample_csv, partition_dir, "customers")
+        result = copy_file_to_landing(local_storage, sample_csv, str(partition_dir), "customers")
 
         # Check result metadata
-        assert result['entity'] == "customers"
-        assert result['rows'] == 3
-        assert result['status'] == 'copied'
-        assert len(result['columns']) == 4
-        assert result['bytes'] > 0
+        assert result["entity"] == "customers"
+        assert result["rows"] == 3
+        assert result["status"] == "copied"
+        assert len(result["columns"]) == 4
+        assert result["bytes"] > 0
 
         # Check file was actually copied
-        target_file = Path(result['target_path'])
+        target_file = Path(result["target_path"])
         assert target_file.exists()
         assert target_file.name == sample_csv.name
 
@@ -176,46 +183,46 @@ class TestGenerateManifest:
         """Test manifest has correct structure and required fields."""
         file_records = [
             {
-                'entity': 'customers',
-                'source_path': 'data/raw/customers.csv',
-                'target_path': 'data/raw_landing/customers/date=2026-02-01/customers.csv',
-                'bytes': 12345,
-                'rows': 100,
-                'columns': ['id', 'name'],
-                'status': 'copied'
+                "entity": "customers",
+                "source_path": "data/raw/customers.csv",
+                "target_path": "data/raw_landing/customers/date=2026-02-01/customers.csv",
+                "bytes": 12345,
+                "rows": 100,
+                "columns": ["id", "name"],
+                "status": "copied",
             }
         ]
 
         manifest = generate_manifest(
-            run_date='2026-02-01',
-            source_dir=Path('data/raw'),
-            landing_dir=Path('data/raw_landing'),
-            file_records=file_records
+            run_date="2026-02-01",
+            source_dir=Path("data/raw"),
+            landing_dir="data/raw_landing",
+            file_records=file_records,
         )
 
         # Check required fields
-        assert manifest['run_date'] == '2026-02-01'
-        assert 'run_ts_utc' in manifest
-        assert manifest['run_ts_utc'].endswith('Z')  # UTC timezone
-        assert manifest['source_dir'] == 'data/raw'
-        assert manifest['landing_dir'] == 'data/raw_landing'
-        assert manifest['files'] == file_records
-        assert manifest['status'] == 'success'
+        assert manifest["run_date"] == "2026-02-01"
+        assert "run_ts_utc" in manifest
+        assert manifest["run_ts_utc"].endswith("Z")  # UTC timezone
+        assert manifest["source_dir"] == "data/raw"
+        assert manifest["landing_dir"] == "data/raw_landing"
+        assert manifest["files"] == file_records
+        assert manifest["status"] == "success"
 
     def test_manifest_timestamp_format(self, tmp_path):
         """Test that manifest timestamp is in ISO8601 UTC format."""
         manifest = generate_manifest(
-            run_date='2026-02-01',
-            source_dir=Path('data/raw'),
-            landing_dir=Path('data/raw_landing'),
-            file_records=[]
+            run_date="2026-02-01",
+            source_dir=Path("data/raw"),
+            landing_dir=Path("data/raw_landing"),
+            file_records=[],
         )
 
         # Validate ISO8601 format: YYYY-MM-DDTHH:MM:SSZ
-        timestamp = manifest['run_ts_utc']
+        timestamp = manifest["run_ts_utc"]
         assert len(timestamp) == 20
-        assert timestamp[10] == 'T'
-        assert timestamp[-1] == 'Z'
+        assert timestamp[10] == "T"
+        assert timestamp[-1] == "Z"
 
 
 class TestValidateInputs:
@@ -256,7 +263,7 @@ class TestValidateInputs:
 class TestEndToEndWorkflow:
     """Integration tests for the complete ingestion workflow."""
 
-    def test_complete_ingestion_workflow(self, tmp_path):
+    def test_complete_ingestion_workflow(self, tmp_path, local_storage):
         """Test complete workflow from source to landing with manifest."""
         # Setup source directory with multiple CSV files
         source_dir = tmp_path / "raw"
@@ -273,27 +280,27 @@ class TestEndToEndWorkflow:
         run_date = "2026-02-01"
 
         # Process customers
-        partition_dir_customers = ensure_partition_directory(
-            landing_dir, "customers", run_date, overwrite=False
+        partition_path_customers = ensure_partition_directory(
+            local_storage, str(landing_dir), "customers", run_date, overwrite=False
         )
         record_customers = copy_file_to_landing(
-            customers_csv, partition_dir_customers, "customers"
+            local_storage, customers_csv, partition_path_customers, "customers"
         )
 
         # Process orders
-        partition_dir_orders = ensure_partition_directory(
-            landing_dir, "orders", run_date, overwrite=False
+        partition_path_orders = ensure_partition_directory(
+            local_storage, str(landing_dir), "orders", run_date, overwrite=False
         )
         record_orders = copy_file_to_landing(
-            orders_csv, partition_dir_orders, "orders"
+            local_storage, orders_csv, partition_path_orders, "orders"
         )
 
         # Generate manifest
         manifest = generate_manifest(
             run_date=run_date,
             source_dir=source_dir,
-            landing_dir=landing_dir,
-            file_records=[record_customers, record_orders]
+            landing_dir=str(landing_dir),
+            file_records=[record_customers, record_orders],
         )
 
         # Verify landing structure
@@ -301,7 +308,7 @@ class TestEndToEndWorkflow:
         assert (landing_dir / "orders" / f"date={run_date}" / "orders.csv").exists()
 
         # Verify manifest
-        assert len(manifest['files']) == 2
-        assert manifest['files'][0]['entity'] == 'customers'
-        assert manifest['files'][1]['entity'] == 'orders'
-        assert manifest['status'] == 'success'
+        assert len(manifest["files"]) == 2
+        assert manifest["files"][0]["entity"] == "customers"
+        assert manifest["files"][1]["entity"] == "orders"
+        assert manifest["status"] == "success"

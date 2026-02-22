@@ -14,7 +14,7 @@ import argparse
 import csv
 import random
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 
@@ -24,7 +24,7 @@ def read_existing_ids(csv_path: Path, id_column: str) -> list:
     if not csv_path.exists():
         return ids
 
-    with open(csv_path, 'r', encoding='utf-8') as f:
+    with open(csv_path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
             ids.append(int(row[id_column]))
@@ -38,10 +38,10 @@ def get_max_order_id(orders_path: Path) -> int:
         return 0
 
     max_id = 0
-    with open(orders_path, 'r', encoding='utf-8') as f:
+    with open(orders_path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            order_id = int(row['order_id'])
+            order_id = int(row["order_id"])
             if order_id > max_id:
                 max_id = order_id
 
@@ -59,28 +59,20 @@ def generate_timestamp_for_date(date_str: str) -> str:
         Timestamp string in YYYY-MM-DD HH:MM:SS format
     """
     # Parse the date
-    date = datetime.strptime(date_str, '%Y-%m-%d')
+    date = datetime.strptime(date_str, "%Y-%m-%d")
 
     # Random hour (0-23), minute (0-59), second (0-59)
     random_hour = random.randint(0, 23)
     random_minute = random.randint(0, 59)
     random_second = random.randint(0, 59)
 
-    timestamp = date.replace(
-        hour=random_hour,
-        minute=random_minute,
-        second=random_second
-    )
+    timestamp = date.replace(hour=random_hour, minute=random_minute, second=random_second)
 
-    return timestamp.strftime('%Y-%m-%d %H:%M:%S')
+    return timestamp.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def generate_daily_orders(
-    customers_path: Path,
-    products_path: Path,
-    orders_path: Path,
-    run_date: str,
-    num_orders: int
+    customers_path: Path, products_path: Path, orders_path: Path, run_date: str, num_orders: int
 ) -> int:
     """
     Generate new daily orders and append to orders file.
@@ -96,8 +88,8 @@ def generate_daily_orders(
         Number of orders generated
     """
     # Read existing customer and product IDs
-    customer_ids = read_existing_ids(customers_path, 'customer_id')
-    product_ids = read_existing_ids(products_path, 'product_id')
+    customer_ids = read_existing_ids(customers_path, "customer_id")
+    product_ids = read_existing_ids(products_path, "product_id")
 
     if not customer_ids:
         raise ValueError(f"No customers found in {customers_path}")
@@ -112,8 +104,8 @@ def generate_daily_orders(
     file_exists = orders_path.exists()
 
     # Open file in append mode
-    with open(orders_path, 'a', encoding='utf-8', newline='') as f:
-        fieldnames = ['order_id', 'customer_id', 'product_id', 'quantity', 'order_timestamp']
+    with open(orders_path, "a", encoding="utf-8", newline="") as f:
+        fieldnames = ["order_id", "customer_id", "product_id", "quantity", "order_timestamp"]
         writer = csv.DictWriter(f, fieldnames=fieldnames)
 
         # Write header if file doesn't exist
@@ -123,11 +115,11 @@ def generate_daily_orders(
         # Generate and write orders
         for i in range(num_orders):
             order = {
-                'order_id': next_order_id + i,
-                'customer_id': random.choice(customer_ids),
-                'product_id': random.choice(product_ids),
-                'quantity': random.randint(1, 5),
-                'order_timestamp': generate_timestamp_for_date(run_date)
+                "order_id": next_order_id + i,
+                "customer_id": random.choice(customer_ids),
+                "product_id": random.choice(product_ids),
+                "quantity": random.randint(1, 5),
+                "order_timestamp": generate_timestamp_for_date(run_date),
             }
             writer.writerow(order)
 
@@ -136,38 +128,33 @@ def generate_daily_orders(
 
 def main():
     """Main execution."""
-    parser = argparse.ArgumentParser(
-        description='Generate daily incremental orders'
-    )
+    parser = argparse.ArgumentParser(description="Generate daily incremental orders")
     parser.add_argument(
-        '--run-date',
+        "--run-date",
         type=str,
-        default=datetime.now().strftime('%Y-%m-%d'),
-        help='Run date in YYYY-MM-DD format (default: today)'
+        default=datetime.now().strftime("%Y-%m-%d"),
+        help="Run date in YYYY-MM-DD format (default: today)",
     )
     parser.add_argument(
-        '--num-orders',
-        type=int,
-        default=500,
-        help='Number of orders to generate (default: 500)'
+        "--num-orders", type=int, default=500, help="Number of orders to generate (default: 500)"
     )
     parser.add_argument(
-        '--customers-file',
+        "--customers-file",
         type=str,
-        default='data/raw/customers.csv',
-        help='Path to customers CSV (default: data/raw/customers.csv)'
+        default="data/raw/customers.csv",
+        help="Path to customers CSV (default: data/raw/customers.csv)",
     )
     parser.add_argument(
-        '--products-file',
+        "--products-file",
         type=str,
-        default='data/raw/products.csv',
-        help='Path to products CSV (default: data/raw/products.csv)'
+        default="data/raw/products.csv",
+        help="Path to products CSV (default: data/raw/products.csv)",
     )
     parser.add_argument(
-        '--orders-file',
+        "--orders-file",
         type=str,
-        default='data/raw/orders.csv',
-        help='Path to orders CSV (default: data/raw/orders.csv)'
+        default="data/raw/orders.csv",
+        help="Path to orders CSV (default: data/raw/orders.csv)",
     )
 
     args = parser.parse_args()
@@ -200,11 +187,7 @@ def main():
 
         # Generate orders
         count = generate_daily_orders(
-            customers_path,
-            products_path,
-            orders_path,
-            args.run_date,
-            args.num_orders
+            customers_path, products_path, orders_path, args.run_date, args.num_orders
         )
 
         # Get new max
@@ -219,9 +202,10 @@ def main():
     except Exception as e:
         print(f"\nERROR: {e}", file=sys.stderr)
         import traceback
+
         traceback.print_exc()
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

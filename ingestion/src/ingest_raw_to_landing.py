@@ -17,9 +17,6 @@ Usage:
 
 import argparse
 import csv
-import json
-import os
-import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -39,18 +36,14 @@ def get_csv_metadata(file_path: Path) -> Dict[str, Any]:
         Dictionary containing rows, columns, and bytes
     """
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, "r", encoding="utf-8") as f:
             reader = csv.reader(f)
             header = next(reader)
             row_count = sum(1 for _ in reader)
 
         file_size = file_path.stat().st_size
 
-        return {
-            'rows': row_count,
-            'columns': header,
-            'bytes': file_size
-        }
+        return {"rows": row_count, "columns": header, "bytes": file_size}
     except Exception as e:
         raise ValueError(f"Failed to read CSV metadata from {file_path}: {e}")
 
@@ -69,11 +62,7 @@ def derive_entity_name(file_path: Path) -> str:
 
 
 def ensure_partition_directory(
-    storage: StorageManager,
-    landing_dir: str,
-    entity: str,
-    run_date: str,
-    overwrite: bool
+    storage: StorageManager, landing_dir: str, entity: str, run_date: str, overwrite: bool
 ) -> str:
     """
     Create or validate partition directory for the entity and run date.
@@ -107,17 +96,14 @@ def ensure_partition_directory(
             storage.delete_prefix(partition_path)
 
     # For local storage, ensure directory exists
-    if storage.target == 'local':
+    if storage.target == "local":
         Path(partition_path).mkdir(parents=True, exist_ok=True)
 
     return partition_path
 
 
 def copy_file_to_landing(
-    storage: StorageManager,
-    source_path: Path,
-    partition_path: str,
-    entity: str
+    storage: StorageManager, source_path: Path, partition_path: str, entity: str
 ) -> Dict[str, Any]:
     """
     Copy a CSV file to the landing zone and capture metadata.
@@ -148,21 +134,18 @@ def copy_file_to_landing(
     )
 
     return {
-        'entity': entity,
-        'source_path': str(source_path),
-        'target_path': full_target_path,
-        'bytes': metadata['bytes'],
-        'rows': metadata['rows'],
-        'columns': metadata['columns'],
-        'status': 'copied'
+        "entity": entity,
+        "source_path": str(source_path),
+        "target_path": full_target_path,
+        "bytes": metadata["bytes"],
+        "rows": metadata["rows"],
+        "columns": metadata["columns"],
+        "status": "copied",
     }
 
 
 def generate_manifest(
-    run_date: str,
-    source_dir: Path,
-    landing_dir: str,
-    file_records: List[Dict[str, Any]]
+    run_date: str, source_dir: Path, landing_dir: str, file_records: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
     """
     Generate run manifest JSON.
@@ -177,12 +160,12 @@ def generate_manifest(
         Manifest dictionary
     """
     return {
-        'run_date': run_date,
-        'run_ts_utc': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
-        'source_dir': str(source_dir),
-        'landing_dir': landing_dir,
-        'files': file_records,
-        'status': 'success'
+        "run_date": run_date,
+        "run_ts_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source_dir": str(source_dir),
+        "landing_dir": landing_dir,
+        "files": file_records,
+        "status": "success",
     }
 
 
@@ -202,7 +185,7 @@ def write_manifest(storage: StorageManager, manifest: Dict[str, Any], run_date: 
     manifest_path = f"observability/runs/run_date={run_date}/ingestion_manifest.json"
 
     # For local storage, ensure directory exists
-    if storage.target == 'local':
+    if storage.target == "local":
         Path(f"observability/runs/run_date={run_date}").mkdir(parents=True, exist_ok=True)
 
     # Write manifest using storage manager
@@ -228,7 +211,7 @@ def validate_inputs(source_dir: Path) -> None:
     if not source_dir.is_dir():
         raise ValueError(f"Source path is not a directory: {source_dir}")
 
-    csv_files = list(source_dir.glob('*.csv'))
+    csv_files = list(source_dir.glob("*.csv"))
     if not csv_files:
         raise ValueError(f"No CSV files found in source directory: {source_dir}")
 
@@ -236,48 +219,39 @@ def validate_inputs(source_dir: Path) -> None:
 def main():
     """Main ingestion workflow."""
     parser = argparse.ArgumentParser(
-        description='Ingest raw CSV files to landing zone with date partitioning'
+        description="Ingest raw CSV files to landing zone with date partitioning"
     )
     parser.add_argument(
-        '--run-date',
+        "--run-date",
         type=str,
-        default=datetime.now().strftime('%Y-%m-%d'),
-        help='Run date in YYYY-MM-DD format (default: today)'
+        default=datetime.now().strftime("%Y-%m-%d"),
+        help="Run date in YYYY-MM-DD format (default: today)",
     )
     parser.add_argument(
-        '--source-dir',
+        "--source-dir",
         type=str,
-        default='data/raw',
-        help='Source directory containing raw CSV files (default: data/raw)'
+        default="data/raw",
+        help="Source directory containing raw CSV files (default: data/raw)",
     )
     parser.add_argument(
-        '--landing-dir',
+        "--landing-dir",
         type=str,
-        default='data/raw_landing',
-        help='Landing directory for partitioned data (default: data/raw_landing)'
+        default="data/raw_landing",
+        help="Landing directory for partitioned data (default: data/raw_landing)",
     )
     parser.add_argument(
-        '--overwrite',
-        action='store_true',
-        help='Overwrite existing partition if it exists'
+        "--overwrite", action="store_true", help="Overwrite existing partition if it exists"
     )
     parser.add_argument(
-        '--target',
+        "--target",
         type=str,
-        choices=['local', 's3'],
-        default='local',
-        help='Storage target: local filesystem or S3 (default: local)'
+        choices=["local", "s3"],
+        default="local",
+        help="Storage target: local filesystem or S3 (default: local)",
     )
+    parser.add_argument("--s3-bucket", type=str, help="S3 bucket name (required when --target=s3)")
     parser.add_argument(
-        '--s3-bucket',
-        type=str,
-        help='S3 bucket name (required when --target=s3)'
-    )
-    parser.add_argument(
-        '--s3-prefix',
-        type=str,
-        default='cap',
-        help='S3 object prefix for all data (default: cap)'
+        "--s3-prefix", type=str, default="cap", help="S3 object prefix for all data (default: cap)"
     )
 
     args = parser.parse_args()
@@ -285,9 +259,7 @@ def main():
     # Initialize storage manager
     try:
         storage = StorageManager(
-            target=args.target,
-            s3_bucket=args.s3_bucket,
-            s3_prefix=args.s3_prefix
+            target=args.target, s3_bucket=args.s3_bucket, s3_prefix=args.s3_prefix
         )
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
@@ -301,7 +273,7 @@ def main():
     print(f"Starting raw to landing ingestion for run_date={run_date}")
     print(f"Storage target: {args.target}")
     print(f"Source: {source_dir} (local)")
-    if args.target == 's3':
+    if args.target == "s3":
         print(f"Landing: s3://{args.s3_bucket}/{args.s3_prefix}/{landing_dir}")
     else:
         print(f"Landing: {landing_dir}")
@@ -313,7 +285,7 @@ def main():
         validate_inputs(source_dir)
 
         # Find all CSV files
-        csv_files = sorted(source_dir.glob('*.csv'))
+        csv_files = sorted(source_dir.glob("*.csv"))
         print(f"Found {len(csv_files)} CSV file(s) to ingest\n")
 
         # Process each CSV file
@@ -353,5 +325,5 @@ def main():
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

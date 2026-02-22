@@ -64,12 +64,12 @@ class LocalStorage(StorageBackend):
         """Write JSON to local file."""
         dest_path = Path(destination)
         dest_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(dest_path, 'w', encoding='utf-8') as f:
+        with open(dest_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
     def read_json(self, source: str) -> Dict[str, Any]:
         """Read JSON from local file."""
-        with open(source, 'r', encoding='utf-8') as f:
+        with open(source, "r", encoding="utf-8") as f:
             return json.load(f)
 
     def list_files(self, prefix: str) -> List[str]:
@@ -79,7 +79,7 @@ class LocalStorage(StorageBackend):
             return []
         if path.is_file():
             return [str(path)]
-        return [str(f) for f in path.rglob('*') if f.is_file()]
+        return [str(f) for f in path.rglob("*") if f.is_file()]
 
     def delete_prefix(self, prefix: str) -> None:
         """Delete local directory."""
@@ -107,12 +107,12 @@ class S3Storage(StorageBackend):
             prefix: Optional prefix for all operations (e.g., 'cap')
         """
         self.bucket = bucket
-        self.prefix = prefix.rstrip('/')
-        self.s3_client = boto3.client('s3')
+        self.prefix = prefix.rstrip("/")
+        self.s3_client = boto3.client("s3")
 
     def _build_key(self, path: str) -> str:
         """Build full S3 key with prefix."""
-        path = path.lstrip('/')
+        path = path.lstrip("/")
         if self.prefix:
             return f"{self.prefix}/{path}"
         return path
@@ -135,26 +135,26 @@ class S3Storage(StorageBackend):
         self.s3_client.put_object(
             Bucket=self.bucket,
             Key=key,
-            Body=json_data.encode('utf-8'),
-            ContentType='application/json'
+            Body=json_data.encode("utf-8"),
+            ContentType="application/json",
         )
 
     def read_json(self, source: str) -> Dict[str, Any]:
         """Read JSON from S3."""
         key = self._build_key(source)
         response = self.s3_client.get_object(Bucket=self.bucket, Key=key)
-        return json.loads(response['Body'].read().decode('utf-8'))
+        return json.loads(response["Body"].read().decode("utf-8"))
 
     def list_files(self, prefix: str) -> List[str]:
         """List objects under S3 prefix."""
         key_prefix = self._build_key(prefix)
-        paginator = self.s3_client.get_paginator('list_objects_v2')
+        paginator = self.s3_client.get_paginator("list_objects_v2")
 
         keys = []
         for page in paginator.paginate(Bucket=self.bucket, Prefix=key_prefix):
-            if 'Contents' in page:
-                for obj in page['Contents']:
-                    keys.append(obj['Key'])
+            if "Contents" in page:
+                for obj in page["Contents"]:
+                    keys.append(obj["Key"])
 
         return keys
 
@@ -167,12 +167,9 @@ class S3Storage(StorageBackend):
 
         # Delete in batches of 1000 (S3 limit)
         for i in range(0, len(keys), 1000):
-            batch = keys[i:i+1000]
-            delete_objects = [{'Key': key} for key in batch]
-            self.s3_client.delete_objects(
-                Bucket=self.bucket,
-                Delete={'Objects': delete_objects}
-            )
+            batch = keys[i : i + 1000]
+            delete_objects = [{"Key": key} for key in batch]
+            self.s3_client.delete_objects(Bucket=self.bucket, Delete={"Objects": delete_objects})
 
     def exists(self, path: str) -> bool:
         """Check if S3 object exists."""
@@ -181,7 +178,7 @@ class S3Storage(StorageBackend):
             self.s3_client.head_object(Bucket=self.bucket, Key=key)
             return True
         except ClientError as e:
-            if e.response['Error']['Code'] == '404':
+            if e.response["Error"]["Code"] == "404":
                 return False
             raise
 
@@ -191,7 +188,9 @@ class StorageManager:
     Unified storage manager that handles both local and S3 storage.
     """
 
-    def __init__(self, target: str = 'local', s3_bucket: Optional[str] = None, s3_prefix: str = 'cap'):
+    def __init__(
+        self, target: str = "local", s3_bucket: Optional[str] = None, s3_prefix: str = "cap"
+    ):
         """
         Initialize storage manager.
 
@@ -202,7 +201,7 @@ class StorageManager:
         """
         self.target = target
 
-        if target == 's3':
+        if target == "s3":
             if not s3_bucket:
                 raise ValueError("s3_bucket is required when target='s3'")
             self.backend = S3Storage(s3_bucket, s3_prefix)
@@ -247,7 +246,7 @@ class StorageManager:
         Returns:
             Full path string (local path or s3:// URI)
         """
-        if self.target == 's3':
+        if self.target == "s3":
             backend = self.backend
             key = backend._build_key(relative_path)
             return f"s3://{backend.bucket}/{key}"

@@ -18,7 +18,6 @@ Usage:
 """
 
 import argparse
-import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +26,7 @@ from statistics import median
 
 from metrics_store import MetricsStore
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'ingestion' / 'src'))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "ingestion" / "src"))
 from storage_utils import StorageManager
 
 
@@ -41,61 +40,53 @@ class AnomalyCheck:
         self.details = details or {}
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            'name': self.name,
-            'status': self.status,
-            'message': self.message,
-            **self.details
-        }
+        return {"name": self.name, "status": self.status, "message": self.message, **self.details}
 
 
-def check_freshness_orders_silver(storage: StorageManager, run_date: str, silver_dir: str) -> AnomalyCheck:
+def check_freshness_orders_silver(
+    storage: StorageManager, run_date: str, silver_dir: str
+) -> AnomalyCheck:
     """Check if silver orders partition exists for run_date."""
     partition_path = f"{silver_dir}/orders/date={run_date}"
     files = storage.list_files(partition_path)
-    parquet_files = [f for f in files if f.endswith('.parquet')]
+    parquet_files = [f for f in files if f.endswith(".parquet")]
 
     if parquet_files:
         return AnomalyCheck(
-            'freshness_orders_silver',
-            'pass',
-            f'Silver orders partition exists for {run_date}'
+            "freshness_orders_silver", "pass", f"Silver orders partition exists for {run_date}"
         )
     else:
         return AnomalyCheck(
-            'freshness_orders_silver',
-            'fail',
-            f'Silver orders partition missing or empty for {run_date}',
-            {'partition_path': storage.get_full_path(partition_path)}
+            "freshness_orders_silver",
+            "fail",
+            f"Silver orders partition missing or empty for {run_date}",
+            {"partition_path": storage.get_full_path(partition_path)},
         )
 
 
-def check_freshness_landing(storage: StorageManager, run_date: str, landing_dir: str) -> AnomalyCheck:
+def check_freshness_landing(
+    storage: StorageManager, run_date: str, landing_dir: str
+) -> AnomalyCheck:
     """Check if raw landing partition exists for run_date."""
     partition_path = f"{landing_dir}/orders/date={run_date}"
     files = storage.list_files(partition_path)
-    csv_files = [f for f in files if f.endswith('.csv')]
+    csv_files = [f for f in files if f.endswith(".csv")]
 
     if csv_files:
         return AnomalyCheck(
-            'freshness_orders_landing',
-            'pass',
-            f'Landing orders partition exists for {run_date}'
+            "freshness_orders_landing", "pass", f"Landing orders partition exists for {run_date}"
         )
     else:
         return AnomalyCheck(
-            'freshness_orders_landing',
-            'fail',
-            f'Landing orders partition missing or empty for {run_date}',
-            {'partition_path': storage.get_full_path(partition_path)}
+            "freshness_orders_landing",
+            "fail",
+            f"Landing orders partition missing or empty for {run_date}",
+            {"partition_path": storage.get_full_path(partition_path)},
         )
 
 
 def check_volume_anomaly(
-    run_date: str,
-    store: MetricsStore,
-    lookback_days: int,
-    threshold: float
+    run_date: str, store: MetricsStore, lookback_days: int, threshold: float
 ) -> AnomalyCheck:
     """
     Check for volume anomalies in orders count.
@@ -111,33 +102,25 @@ def check_volume_anomaly(
 
     if not current_metrics:
         return AnomalyCheck(
-            'volume_orders',
-            'warn',
-            f'No metrics found for {run_date} to perform volume check'
+            "volume_orders", "warn", f"No metrics found for {run_date} to perform volume check"
         )
 
-    current_orders = current_metrics.get('silver_output_rows_orders')
+    current_orders = current_metrics.get("silver_output_rows_orders")
 
     if current_orders is None:
-        return AnomalyCheck(
-            'volume_orders',
-            'warn',
-            'Orders count not available in metrics'
-        )
+        return AnomalyCheck("volume_orders", "warn", "Orders count not available in metrics")
 
     # Get historical baseline
     historical_values = store.get_historical_metrics(
-        run_date,
-        lookback_days,
-        'silver_output_rows_orders'
+        run_date, lookback_days, "silver_output_rows_orders"
     )
 
     if len(historical_values) < 3:
         return AnomalyCheck(
-            'volume_orders',
-            'pass',
-            f'Insufficient historical data ({len(historical_values)} days) for volume check',
-            {'current_orders': current_orders}
+            "volume_orders",
+            "pass",
+            f"Insufficient historical data ({len(historical_values)} days) for volume check",
+            {"current_orders": current_orders},
         )
 
     # Calculate baseline (median)
@@ -148,41 +131,41 @@ def check_volume_anomaly(
     # Check bounds
     if current_orders < lower_bound:
         return AnomalyCheck(
-            'volume_orders',
-            'fail',
-            f'Orders count {current_orders:,} below lower bound {int(lower_bound):,} (baseline: {int(baseline):,})',
+            "volume_orders",
+            "fail",
+            f"Orders count {current_orders:,} below lower bound {int(lower_bound):,} (baseline: {int(baseline):,})",
             {
-                'current_orders': current_orders,
-                'baseline': int(baseline),
-                'lower_bound': int(lower_bound),
-                'upper_bound': int(upper_bound),
-                'historical_values': historical_values
-            }
+                "current_orders": current_orders,
+                "baseline": int(baseline),
+                "lower_bound": int(lower_bound),
+                "upper_bound": int(upper_bound),
+                "historical_values": historical_values,
+            },
         )
     elif current_orders > upper_bound:
         return AnomalyCheck(
-            'volume_orders',
-            'fail',
-            f'Orders count {current_orders:,} above upper bound {int(upper_bound):,} (baseline: {int(baseline):,})',
+            "volume_orders",
+            "fail",
+            f"Orders count {current_orders:,} above upper bound {int(upper_bound):,} (baseline: {int(baseline):,})",
             {
-                'current_orders': current_orders,
-                'baseline': int(baseline),
-                'lower_bound': int(lower_bound),
-                'upper_bound': int(upper_bound),
-                'historical_values': historical_values
-            }
+                "current_orders": current_orders,
+                "baseline": int(baseline),
+                "lower_bound": int(lower_bound),
+                "upper_bound": int(upper_bound),
+                "historical_values": historical_values,
+            },
         )
     else:
         return AnomalyCheck(
-            'volume_orders',
-            'pass',
-            f'Orders count {current_orders:,} within expected range [{int(lower_bound):,}, {int(upper_bound):,}]',
+            "volume_orders",
+            "pass",
+            f"Orders count {current_orders:,} within expected range [{int(lower_bound):,}, {int(upper_bound):,}]",
             {
-                'current_orders': current_orders,
-                'baseline': int(baseline),
-                'lower_bound': int(lower_bound),
-                'upper_bound': int(upper_bound)
-            }
+                "current_orders": current_orders,
+                "baseline": int(baseline),
+                "lower_bound": int(lower_bound),
+                "upper_bound": int(upper_bound),
+            },
         )
 
 
@@ -191,56 +174,50 @@ def check_quarantine_rate(run_date: str, store: MetricsStore) -> AnomalyCheck:
     metrics = store.get_metrics(run_date)
 
     if not metrics:
-        return AnomalyCheck(
-            'quarantine_rate_orders',
-            'warn',
-            f'No metrics found for {run_date}'
-        )
+        return AnomalyCheck("quarantine_rate_orders", "warn", f"No metrics found for {run_date}")
 
-    input_rows = metrics.get('silver_input_rows_orders', 0)
-    quarantined_rows = metrics.get('silver_quarantined_rows_orders', 0)
+    input_rows = metrics.get("silver_input_rows_orders", 0)
+    quarantined_rows = metrics.get("silver_quarantined_rows_orders", 0)
 
     if input_rows == 0:
         return AnomalyCheck(
-            'quarantine_rate_orders',
-            'warn',
-            'No input rows to calculate quarantine rate'
+            "quarantine_rate_orders", "warn", "No input rows to calculate quarantine rate"
         )
 
     quarantine_rate = quarantined_rows / input_rows
 
     if quarantine_rate > 0.10:  # 10%
         return AnomalyCheck(
-            'quarantine_rate_orders',
-            'fail',
-            f'Quarantine rate {quarantine_rate:.1%} exceeds 10% threshold',
+            "quarantine_rate_orders",
+            "fail",
+            f"Quarantine rate {quarantine_rate:.1%} exceeds 10% threshold",
             {
-                'input_rows': input_rows,
-                'quarantined_rows': quarantined_rows,
-                'quarantine_rate': round(quarantine_rate, 4)
-            }
+                "input_rows": input_rows,
+                "quarantined_rows": quarantined_rows,
+                "quarantine_rate": round(quarantine_rate, 4),
+            },
         )
     elif quarantine_rate > 0.02:  # 2%
         return AnomalyCheck(
-            'quarantine_rate_orders',
-            'warn',
-            f'Quarantine rate {quarantine_rate:.1%} above 2% warning threshold',
+            "quarantine_rate_orders",
+            "warn",
+            f"Quarantine rate {quarantine_rate:.1%} above 2% warning threshold",
             {
-                'input_rows': input_rows,
-                'quarantined_rows': quarantined_rows,
-                'quarantine_rate': round(quarantine_rate, 4)
-            }
+                "input_rows": input_rows,
+                "quarantined_rows": quarantined_rows,
+                "quarantine_rate": round(quarantine_rate, 4),
+            },
         )
     else:
         return AnomalyCheck(
-            'quarantine_rate_orders',
-            'pass',
-            f'Quarantine rate {quarantine_rate:.1%} is acceptable',
+            "quarantine_rate_orders",
+            "pass",
+            f"Quarantine rate {quarantine_rate:.1%} is acceptable",
             {
-                'input_rows': input_rows,
-                'quarantined_rows': quarantined_rows,
-                'quarantine_rate': round(quarantine_rate, 4)
-            }
+                "input_rows": input_rows,
+                "quarantined_rows": quarantined_rows,
+                "quarantine_rate": round(quarantine_rate, 4),
+            },
         )
 
 
@@ -251,7 +228,7 @@ def run_all_checks(
     silver_dir: str,
     store: MetricsStore,
     lookback_days: int,
-    volume_threshold: float
+    volume_threshold: float,
 ) -> List[AnomalyCheck]:
     """Run all anomaly checks."""
     checks = []
@@ -271,22 +248,22 @@ def run_all_checks(
 
 def generate_report(run_date: str, checks: List[AnomalyCheck]) -> Dict[str, Any]:
     """Generate anomaly report."""
-    failures = sum(1 for c in checks if c.status == 'fail')
-    warnings = sum(1 for c in checks if c.status == 'warn')
+    failures = sum(1 for c in checks if c.status == "fail")
+    warnings = sum(1 for c in checks if c.status == "warn")
 
-    overall_status = 'fail' if failures > 0 else ('warn' if warnings > 0 else 'pass')
+    overall_status = "fail" if failures > 0 else ("warn" if warnings > 0 else "pass")
 
     return {
-        'run_date': run_date,
-        'run_ts_utc': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
-        'status': overall_status,
-        'checks': [c.to_dict() for c in checks],
-        'summary': {
-            'total_checks': len(checks),
-            'failures': failures,
-            'warnings': warnings,
-            'passes': sum(1 for c in checks if c.status == 'pass')
-        }
+        "run_date": run_date,
+        "run_ts_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "status": overall_status,
+        "checks": [c.to_dict() for c in checks],
+        "summary": {
+            "total_checks": len(checks),
+            "failures": failures,
+            "warnings": warnings,
+            "passes": sum(1 for c in checks if c.status == "pass"),
+        },
     }
 
 
@@ -294,7 +271,7 @@ def write_report(storage: StorageManager, report: Dict[str, Any], run_date: str)
     """Write anomaly report using storage manager."""
     report_path = f"observability/runs/run_date={run_date}/anomaly_report.json"
 
-    if storage.target == 'local':
+    if storage.target == "local":
         Path(f"observability/runs/run_date={run_date}").mkdir(parents=True, exist_ok=True)
 
     storage.write_json(report, report_path)
@@ -304,62 +281,45 @@ def write_report(storage: StorageManager, report: Dict[str, Any], run_date: str)
 
 def main():
     """Main execution."""
-    parser = argparse.ArgumentParser(
-        description='Run anomaly checks on pipeline data'
+    parser = argparse.ArgumentParser(description="Run anomaly checks on pipeline data")
+    parser.add_argument("--run-date", type=str, required=True, help="Run date in YYYY-MM-DD format")
+    parser.add_argument(
+        "--lookback-days", type=int, default=7, help="Days to look back for baseline (default: 7)"
     )
     parser.add_argument(
-        '--run-date',
-        type=str,
-        required=True,
-        help='Run date in YYYY-MM-DD format'
-    )
-    parser.add_argument(
-        '--lookback-days',
-        type=int,
-        default=7,
-        help='Days to look back for baseline (default: 7)'
-    )
-    parser.add_argument(
-        '--volume-threshold',
+        "--volume-threshold",
         type=float,
         default=0.50,
-        help='Volume anomaly threshold as decimal (default: 0.50 for ±50%%)'
+        help="Volume anomaly threshold as decimal (default: 0.50 for ±50%%)",
     )
     parser.add_argument(
-        '--landing-dir',
+        "--landing-dir",
         type=str,
-        default='data/raw_landing',
-        help='Raw landing directory (default: data/raw_landing)'
+        default="data/raw_landing",
+        help="Raw landing directory (default: data/raw_landing)",
     )
     parser.add_argument(
-        '--silver-dir',
+        "--silver-dir",
         type=str,
-        default='data/silver',
-        help='Silver directory (default: data/silver)'
+        default="data/silver",
+        help="Silver directory (default: data/silver)",
     )
     parser.add_argument(
-        '--metrics-db',
+        "--metrics-db",
         type=str,
-        default='observability/metrics.duckdb',
-        help='Metrics database path (default: observability/metrics.duckdb)'
+        default="observability/metrics.duckdb",
+        help="Metrics database path (default: observability/metrics.duckdb)",
     )
     parser.add_argument(
-        '--target',
+        "--target",
         type=str,
-        choices=['local', 's3'],
-        default='local',
-        help='Storage target: local filesystem or S3 (default: local)'
+        choices=["local", "s3"],
+        default="local",
+        help="Storage target: local filesystem or S3 (default: local)",
     )
+    parser.add_argument("--s3-bucket", type=str, help="S3 bucket name (required when --target=s3)")
     parser.add_argument(
-        '--s3-bucket',
-        type=str,
-        help='S3 bucket name (required when --target=s3)'
-    )
-    parser.add_argument(
-        '--s3-prefix',
-        type=str,
-        default='cap',
-        help='S3 object prefix for all data (default: cap)'
+        "--s3-prefix", type=str, default="cap", help="S3 object prefix for all data (default: cap)"
     )
 
     args = parser.parse_args()
@@ -367,9 +327,7 @@ def main():
     # Initialize storage manager
     try:
         storage = StorageManager(
-            target=args.target,
-            s3_bucket=args.s3_bucket,
-            s3_prefix=args.s3_prefix
+            target=args.target, s3_bucket=args.s3_bucket, s3_prefix=args.s3_prefix
         )
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
@@ -394,7 +352,7 @@ def main():
             args.silver_dir,
             store,
             args.lookback_days,
-            args.volume_threshold
+            args.volume_threshold,
         )
 
         # Generate and write report
@@ -404,31 +362,29 @@ def main():
         # Print results
         print(f"\n{'=' * 80}")
         print("ANOMALY CHECK RESULTS")
-        print('=' * 80)
+        print("=" * 80)
 
         for check in checks:
-            status_symbol = {
-                'pass': '✓',
-                'warn': '⚠',
-                'fail': '✗'
-            }.get(check.status, '?')
+            status_symbol = {"pass": "✓", "warn": "⚠", "fail": "✗"}.get(check.status, "?")
 
             print(f"{status_symbol} [{check.status.upper():4s}] {check.name}")
             print(f"  {check.message}")
 
         print(f"\n{'=' * 80}")
-        print(f"Summary: {report['summary']['passes']} passed, "
-              f"{report['summary']['warnings']} warnings, "
-              f"{report['summary']['failures']} failures")
+        print(
+            f"Summary: {report['summary']['passes']} passed, "
+            f"{report['summary']['warnings']} warnings, "
+            f"{report['summary']['failures']} failures"
+        )
         print(f"Overall status: {report['status'].upper()}")
         print(f"Report written to: {report_path}")
-        print('=' * 80)
+        print("=" * 80)
 
         # Exit code based on status
-        if report['status'] == 'fail':
+        if report["status"] == "fail":
             print("\n✗ Anomaly checks FAILED")
             return 2
-        elif report['status'] == 'warn':
+        elif report["status"] == "warn":
             print("\n⚠ Anomaly checks completed with WARNINGS")
             return 0
         else:
@@ -438,9 +394,10 @@ def main():
     except Exception as e:
         print(f"\nERROR: {e}", file=sys.stderr)
         import traceback
+
         traceback.print_exc()
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

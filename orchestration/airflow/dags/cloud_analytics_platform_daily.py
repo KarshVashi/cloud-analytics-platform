@@ -58,6 +58,7 @@ logger = logging.getLogger(__name__)
 # Callable: resolve_config  (PythonOperator)
 # ---------------------------------------------------------------------------
 
+
 def _load_yaml_config(env: str) -> dict:
     """Merge 'default' with the requested environment from pipeline_config.yaml."""
     with open(CONFIG_PATH) as fh:
@@ -68,11 +69,13 @@ def _load_yaml_config(env: str) -> dict:
 def resolve_config_fn(dag_run, ds, ti, **kwargs):
     """
     Resolve the full pipeline config at task-execution time and push
-    three XCom keys consumed by every downstream BashOperator:
+    XCom keys consumed by every downstream BashOperator:
 
-        run_date  – YYYY-MM-DD (from conf or execution date)
-        target    – 'local' | 's3'
-        s3_args   – pre-built CLI fragment (empty when local)
+        run_date   – YYYY-MM-DD (from conf or execution date)
+        target     – 'local' | 's3'
+        s3_args    – pre-built CLI fragment (empty when local)
+        s3_bucket  – S3 bucket name (empty when local)
+        s3_prefix  – S3 prefix (default: 'cap')
     """
     # --- Layer 0: yaml base ---
     pipeline_env = os.environ.get("PIPELINE_ENV", "dev")
@@ -82,8 +85,8 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
     # --- Layer 1: environment variables ---
     for env_key, cfg_key in [
         ("PIPELINE_TARGET", "target"),
-        ("S3_BUCKET",       "s3_bucket"),
-        ("S3_PREFIX",       "s3_prefix"),
+        ("S3_BUCKET", "s3_bucket"),
+        ("S3_PREFIX", "s3_prefix"),
     ]:
         val = os.environ.get(env_key)
         if val:
@@ -92,14 +95,14 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
     # --- Layer 2: Airflow Variables ---
     for af_key, cfg_key in [
         ("storage_target", "target"),
-        ("s3_bucket",      "s3_bucket"),
-        ("s3_prefix",      "s3_prefix"),
+        ("s3_bucket", "s3_bucket"),
+        ("s3_prefix", "s3_prefix"),
     ]:
         try:
             val = Variable.get(af_key)
             if val:
                 config[cfg_key] = val
-        except Exception:  # noqa: variable not defined in Airflow
+        except Exception:  # noqa: BLE001
             pass
 
     # --- Layer 3: dag_run.conf (highest priority) ---
@@ -132,14 +135,17 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
 
     # --- push to XCom ---
     ti.xcom_push(key="run_date", value=run_date)
-    ti.xcom_push(key="target",   value=config["target"])
-    ti.xcom_push(key="s3_args",  value=s3_args)
+    ti.xcom_push(key="target", value=config["target"])
+    ti.xcom_push(key="s3_args", value=s3_args)
     ti.xcom_push(key="s3_bucket", value=config.get("s3_bucket", ""))
     ti.xcom_push(key="s3_prefix", value=config.get("s3_prefix", "cap"))
 
     logger.info(
         "Resolved: target=%s  run_date=%s  s3_bucket=%s  s3_prefix=%s",
-        config["target"], run_date, config.get("s3_bucket", ""), config.get("s3_prefix", "cap"),
+        config["target"],
+        run_date,
+        config.get("s3_bucket", ""),
+        config.get("s3_prefix", "cap"),
     )
     return config
 
@@ -149,17 +155,17 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
 # ---------------------------------------------------------------------------
 
 default_args = {
-    "owner":            "analytics_platform",
-    "depends_on_past":  False,
+    "owner": "analytics_platform",
+    "depends_on_past": False,
     "email_on_failure": False,
-    "email_on_retry":   False,
-    "retries":          1,
-    "retry_delay":      timedelta(minutes=5),
+    "email_on_retry": False,
+    "retries": 1,
+    "retry_delay": timedelta(minutes=5),
 }
 
 # Jinja fragments — rendered per-task at execution time from XCom
 RUN_DATE = "{{ task_instance.xcom_pull('resolve_config', key='run_date') }}"
-S3_ARGS  = "{{ task_instance.xcom_pull('resolve_config', key='s3_args') }}"
+S3_ARGS = "{{ task_instance.xcom_pull('resolve_config', key='s3_args') }}"
 TARGET = "{{ task_instance.xcom_pull('resolve_config', key='target') }}"
 S3_BUCKET = "{{ task_instance.xcom_pull('resolve_config', key='s3_bucket') }}"
 S3_PREFIX = "{{ task_instance.xcom_pull('resolve_config', key='s3_prefix') }}"
@@ -168,13 +174,12 @@ with DAG(
     dag_id="cloud_analytics_platform_daily",
     default_args=default_args,
     description="Target-aware daily analytics pipeline (local | s3)",
-    schedule_interval="0 2 * * *",          # daily at 02:00 UTC
+    schedule_interval="0 2 * * *",  # daily at 02:00 UTC
     start_date=datetime(2026, 2, 1),
     catchup=False,
     max_active_runs=1,
     tags=["analytics", "end-to-end", "s3-aware"],
 ) as dag:
-
     # ---------------------------------------------------------------
     # 0  resolve_config
     # ---------------------------------------------------------------
@@ -264,8 +269,8 @@ with DAG(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
             "dbt run "
-            f"--vars '{{storage_target: \"{TARGET}\", "
-            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
+            f'--vars \'{{storage_target: "{TARGET}", '
+            f's3_bucket: "{S3_BUCKET}", s3_prefix: "{S3_PREFIX}"}}\''
         ),
     )
 
@@ -275,8 +280,8 @@ with DAG(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
             "dbt test "
-            f"--vars '{{storage_target: \"{TARGET}\", "
-            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
+            f'--vars \'{{storage_target: "{TARGET}", '
+            f's3_bucket: "{S3_BUCKET}", s3_prefix: "{S3_PREFIX}"}}\''
         ),
     )
 
