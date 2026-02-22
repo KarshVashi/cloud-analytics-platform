@@ -16,16 +16,18 @@ Pipeline Flow:
         >> ingest_raw_to_landing
         >> validate_raw_landing
         >> [spark_customers, spark_products, spark_orders]   (parallel)
-        >> branch_dbt
-            |-- [local] >> dbt_run >> dbt_test --+
-            |-- [s3]    >> skip_dbt -------------+
-                                                 >> collect_and_store_metrics
-                                                 >> anomaly_checks
-                                                 >> publish_run_summary
+        >> dbt_run
+        >> dbt_test
+        >> collect_and_store_metrics
+        >> anomaly_checks
+        >> publish_run_summary
+
+dbt now supports both local and S3 modes via DuckDB httpfs extension.
 """
 
 import logging
 import os
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -33,8 +35,7 @@ import yaml
 from airflow import DAG
 from airflow.models import Variable
 from airflow.operators.bash import BashOperator
-from airflow.operators.python import BranchPythonOperator, PythonOperator
-from airflow.utils.trigger_rule import TriggerRule
+from airflow.operators.python import PythonOperator
 
 # ---------------------------------------------------------------------------
 # Project root — resolves correctly inside Docker or when run locally
@@ -102,6 +103,9 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
 
     # --- Layer 3: dag_run.conf (highest priority) ---
     conf = dag_run.conf or {}
+    # Accept both 'pipeline_target' and 'target' as the target key
+    if "pipeline_target" in conf:
+        config["target"] = conf["pipeline_target"]
     for key in ("target", "s3_bucket", "s3_prefix"):
         if key in conf:
             config[key] = conf[key]
@@ -196,7 +200,7 @@ with DAG(
         task_id="generate_daily_orders",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python data_generator/generate_daily_orders.py "
+            f"{PYTHON_BIN} data_generator/generate_daily_orders.py "
             f"--run-date {RUN_DATE} "
             "--num-orders 500"
         ),
@@ -209,7 +213,7 @@ with DAG(
         task_id="ingest_raw_to_landing",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python ingestion/src/ingest_raw_to_landing.py "
+            f"{PYTHON_BIN} ingestion/src/ingest_raw_to_landing.py "
             f"--run-date {RUN_DATE} --overwrite "
             f"{S3_ARGS}"
         ),
@@ -222,7 +226,7 @@ with DAG(
         task_id="validate_raw_landing",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python ingestion/src/validate_raw_landing.py "
+            f"{PYTHON_BIN} ingestion/src/validate_raw_landing.py "
             f"--run-date {RUN_DATE} "
             f"{S3_ARGS}"
         ),
@@ -235,7 +239,7 @@ with DAG(
         task_id="spark_customers_silver",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python transforms/spark/customers_silver.py "
+            f"{PYTHON_BIN} transforms/spark/customers_silver.py "
             f"--run-date {RUN_DATE} --mode overwrite "
             f"{S3_ARGS}"
         ),
@@ -245,7 +249,7 @@ with DAG(
         task_id="spark_products_silver",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python transforms/spark/products_silver.py "
+            f"{PYTHON_BIN} transforms/spark/products_silver.py "
             f"--run-date {RUN_DATE} --mode overwrite "
             f"{S3_ARGS}"
         ),
@@ -255,26 +259,23 @@ with DAG(
         task_id="spark_orders_silver",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python transforms/spark/orders_silver.py "
+            f"{PYTHON_BIN} transforms/spark/orders_silver.py "
             f"--run-date {RUN_DATE} --mode overwrite "
             f"{S3_ARGS}"
         ),
     )
 
     # ---------------------------------------------------------------
-    # 5  dbt  (branch: run locally OR skip when target=s3)
+    # 5  dbt  (target-aware: reads from local or S3 via DuckDB httpfs)
     # ---------------------------------------------------------------
-    branch_dbt = BranchPythonOperator(
-        task_id="branch_dbt",
-        python_callable=branch_dbt_fn,
-    )
-
     dbt_run = BashOperator(
         task_id="dbt_run",
         bash_command=(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
-            f"{VENV_BIN}/dbt run"
+            "dbt run "
+            f"--vars '{{storage_target: \"{TARGET}\", "
+            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
         ),
     )
 
@@ -283,15 +284,9 @@ with DAG(
         bash_command=(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
-            f"{VENV_BIN}/dbt test"
-        ),
-    )
-
-    skip_dbt = BashOperator(
-        task_id="skip_dbt",
-        bash_command=(
-            'echo "dbt skipped — target=s3; '
-            'dbt is not yet configured to read silver parquet from S3"'
+            "dbt test "
+            f"--vars '{{storage_target: \"{TARGET}\", "
+            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
         ),
     )
 
@@ -300,10 +295,9 @@ with DAG(
     # ---------------------------------------------------------------
     collect_and_store_metrics = BashOperator(
         task_id="collect_and_store_metrics",
-        trigger_rule=TriggerRule.NONE_FAILED_OR_SKIPPED,
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python observability/src/collect_and_store_metrics.py "
+            f"{PYTHON_BIN} observability/src/collect_and_store_metrics.py "
             f"--run-date {RUN_DATE} "
             f"{S3_ARGS}"
         ),
@@ -313,7 +307,7 @@ with DAG(
         task_id="anomaly_checks",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python observability/src/anomaly_checks.py "
+            f"{PYTHON_BIN} observability/src/anomaly_checks.py "
             f"--run-date {RUN_DATE} --lookback-days 7 "
             f"{S3_ARGS}"
         ),
@@ -323,7 +317,7 @@ with DAG(
         task_id="publish_run_summary",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{VENV_BIN}/python observability/src/publish_run_summary.py "
+            f"{PYTHON_BIN} observability/src/publish_run_summary.py "
             f"--run-date {RUN_DATE} --status success "
             f"{S3_ARGS}"
         ),
@@ -332,7 +326,6 @@ with DAG(
     # ---------------------------------------------------------------
     # Dependency wiring
     # ---------------------------------------------------------------
-    # Linear head
     (
         resolve_config
         >> generate_daily_orders

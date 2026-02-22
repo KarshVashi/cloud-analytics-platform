@@ -1,0 +1,23 @@
+# Requirements for Airflow Docker image (Python 3.8 compatible)
+
+# Core Data Processing
+pyspark==3.3.4
+pandas==2.0.3  # Last version supporting Python 3.8
+numpy==1.24.4  # Compatible with pandas 2.0.3 and Python 3.8
+
+# Data Warehouse & Transformation
+dbt-core==1.7.4
+dbt-duckdb==1.7.1
+
+# Database & Storage
+duckdb==1.1.3
+pyarrow==14.0.2
+
+# AWS SDK
+boto3==1.34.19
+
+# Configuration
+pyyaml==6.0.1
+
+# Data Generation (for generate_daily_orders.py)
+faker==22.0.0

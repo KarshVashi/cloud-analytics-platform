@@ -4,7 +4,7 @@
     )
 }}
 
-SELECT
+SELECT DISTINCT
     customer_id,
     first_name,
     last_name,
