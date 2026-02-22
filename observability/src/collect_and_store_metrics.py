@@ -25,7 +25,7 @@ from typing import Dict, Any, Optional
 
 from metrics_store import MetricsStore
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'ingestion' / 'src'))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "ingestion" / "src"))
 from storage_utils import StorageManager
 
 
@@ -47,21 +47,21 @@ def extract_ingestion_metrics(manifest: Optional[Dict]) -> Dict[str, Any]:
         return {}
 
     metrics = {}
-    files = manifest.get('files', [])
+    files = manifest.get("files", [])
 
     for file_info in files:
-        entity = file_info.get('entity', '')
-        rows = file_info.get('rows', 0)
+        entity = file_info.get("entity", "")
+        rows = file_info.get("rows", 0)
 
-        if entity == 'orders':
-            metrics['ingestion_rows_orders'] = rows
-        elif entity == 'customers':
-            metrics['ingestion_rows_customers'] = rows
-        elif entity == 'products':
-            metrics['ingestion_rows_products'] = rows
+        if entity == "orders":
+            metrics["ingestion_rows_orders"] = rows
+        elif entity == "customers":
+            metrics["ingestion_rows_customers"] = rows
+        elif entity == "products":
+            metrics["ingestion_rows_products"] = rows
 
-    metrics['ingestion_total_bytes'] = sum(f.get('bytes', 0) for f in files)
-    metrics['ingestion_status'] = manifest.get('status', 'unknown')
+    metrics["ingestion_total_bytes"] = sum(f.get("bytes", 0) for f in files)
+    metrics["ingestion_status"] = manifest.get("status", "unknown")
 
     return metrics
 
@@ -71,12 +71,12 @@ def extract_validation_metrics(report: Optional[Dict]) -> Dict[str, Any]:
     if not report:
         return {}
 
-    summary = report.get('summary', {})
+    summary = report.get("summary", {})
 
     return {
-        'validation_status': report.get('status', 'unknown'),
-        'validation_total_errors': summary.get('total_errors', 0),
-        'validation_total_warnings': summary.get('total_warnings', 0)
+        "validation_status": report.get("status", "unknown"),
+        "validation_total_errors": summary.get("total_errors", 0),
+        "validation_total_warnings": summary.get("total_warnings", 0),
     }
 
 
@@ -85,25 +85,25 @@ def extract_silver_metrics(silver_data: Optional[Dict]) -> Dict[str, Any]:
     if not silver_data:
         return {}
 
-    metrics = {'silver_status': silver_data.get('status', 'unknown')}
-    entities = silver_data.get('entities', [])
+    metrics = {"silver_status": silver_data.get("status", "unknown")}
+    entities = silver_data.get("entities", [])
 
     for entity_data in entities:
-        entity = entity_data.get('entity', '')
+        entity = entity_data.get("entity", "")
 
-        if entity == 'orders':
-            metrics['silver_input_rows_orders'] = entity_data.get('input_rows', 0)
-            metrics['silver_output_rows_orders'] = entity_data.get('output_rows', 0)
-            metrics['silver_quarantined_rows_orders'] = entity_data.get('quarantined_rows', 0)
-            metrics['silver_duplicates_removed_orders'] = entity_data.get('duplicates_removed', 0)
-        elif entity == 'customers':
-            metrics['silver_input_rows_customers'] = entity_data.get('input_rows', 0)
-            metrics['silver_output_rows_customers'] = entity_data.get('output_rows', 0)
-            metrics['silver_quarantined_rows_customers'] = entity_data.get('quarantined_rows', 0)
-        elif entity == 'products':
-            metrics['silver_input_rows_products'] = entity_data.get('input_rows', 0)
-            metrics['silver_output_rows_products'] = entity_data.get('output_rows', 0)
-            metrics['silver_quarantined_rows_products'] = entity_data.get('quarantined_rows', 0)
+        if entity == "orders":
+            metrics["silver_input_rows_orders"] = entity_data.get("input_rows", 0)
+            metrics["silver_output_rows_orders"] = entity_data.get("output_rows", 0)
+            metrics["silver_quarantined_rows_orders"] = entity_data.get("quarantined_rows", 0)
+            metrics["silver_duplicates_removed_orders"] = entity_data.get("duplicates_removed", 0)
+        elif entity == "customers":
+            metrics["silver_input_rows_customers"] = entity_data.get("input_rows", 0)
+            metrics["silver_output_rows_customers"] = entity_data.get("output_rows", 0)
+            metrics["silver_quarantined_rows_customers"] = entity_data.get("quarantined_rows", 0)
+        elif entity == "products":
+            metrics["silver_input_rows_products"] = entity_data.get("input_rows", 0)
+            metrics["silver_output_rows_products"] = entity_data.get("output_rows", 0)
+            metrics["silver_quarantined_rows_products"] = entity_data.get("quarantined_rows", 0)
 
     return metrics
 
@@ -111,20 +111,22 @@ def extract_silver_metrics(silver_data: Optional[Dict]) -> Dict[str, Any]:
 def extract_dbt_metrics(dbt_results_path: Path) -> Dict[str, Any]:
     """Extract metrics from dbt run results."""
     metrics = {
-        'dbt_run_status': 'success',  # Assume success if we got here
-        'dbt_test_status': 'success',
-        'dbt_models_built': 0,
-        'dbt_tests_passed': 0
+        "dbt_run_status": "success",  # Assume success if we got here
+        "dbt_test_status": "success",
+        "dbt_models_built": 0,
+        "dbt_tests_passed": 0,
     }
 
     # Try to load dbt run results
-    run_results_path = dbt_results_path / 'run_results.json'
+    run_results_path = dbt_results_path / "run_results.json"
     if run_results_path.exists():
         try:
-            with open(run_results_path, 'r') as f:
+            with open(run_results_path, "r") as f:
                 run_results = json.load(f)
-                results = run_results.get('results', [])
-                metrics['dbt_models_built'] = len([r for r in results if r.get('status') == 'success'])
+                results = run_results.get("results", [])
+                metrics["dbt_models_built"] = len(
+                    [r for r in results if r.get("status") == "success"]
+                )
         except Exception:
             pass
 
@@ -147,9 +149,9 @@ def collect_metrics(storage: StorageManager, run_date: str, dbt_target_dir: Path
 
     # Initialize metrics with run date and timestamps
     metrics = {
-        'run_date': run_date,
-        'created_ts_utc': datetime.utcnow().isoformat(),
-        'updated_ts_utc': datetime.utcnow().isoformat()
+        "run_date": run_date,
+        "created_ts_utc": datetime.utcnow().isoformat(),
+        "updated_ts_utc": datetime.utcnow().isoformat(),
     }
 
     # Load artifacts via storage manager
@@ -164,56 +166,42 @@ def collect_metrics(storage: StorageManager, run_date: str, dbt_target_dir: Path
     metrics.update(extract_dbt_metrics(dbt_target_dir))  # dbt artifacts are always local
 
     # Overall pipeline status
-    if validation_report and validation_report.get('status') == 'fail':
-        metrics['pipeline_status'] = 'failed'
-    elif silver_data and silver_data.get('status') != 'success':
-        metrics['pipeline_status'] = 'failed'
+    if validation_report and validation_report.get("status") == "fail":
+        metrics["pipeline_status"] = "failed"
+    elif silver_data and silver_data.get("status") != "success":
+        metrics["pipeline_status"] = "failed"
     else:
-        metrics['pipeline_status'] = 'success'
+        metrics["pipeline_status"] = "success"
 
     return metrics
 
 
 def main():
     """Main execution."""
-    parser = argparse.ArgumentParser(
-        description='Collect pipeline metrics and store in DuckDB'
+    parser = argparse.ArgumentParser(description="Collect pipeline metrics and store in DuckDB")
+    parser.add_argument("--run-date", type=str, required=True, help="Run date in YYYY-MM-DD format")
+    parser.add_argument(
+        "--dbt-target-dir",
+        type=str,
+        default="warehouse/dbt/target",
+        help="dbt target directory (default: warehouse/dbt/target)",
     )
     parser.add_argument(
-        '--run-date',
+        "--metrics-db",
         type=str,
-        required=True,
-        help='Run date in YYYY-MM-DD format'
+        default="observability/metrics.duckdb",
+        help="Metrics database path (default: observability/metrics.duckdb)",
     )
     parser.add_argument(
-        '--dbt-target-dir',
+        "--target",
         type=str,
-        default='warehouse/dbt/target',
-        help='dbt target directory (default: warehouse/dbt/target)'
+        choices=["local", "s3"],
+        default="local",
+        help="Storage target for reading artifacts (default: local)",
     )
+    parser.add_argument("--s3-bucket", type=str, help="S3 bucket name (required when --target=s3)")
     parser.add_argument(
-        '--metrics-db',
-        type=str,
-        default='observability/metrics.duckdb',
-        help='Metrics database path (default: observability/metrics.duckdb)'
-    )
-    parser.add_argument(
-        '--target',
-        type=str,
-        choices=['local', 's3'],
-        default='local',
-        help='Storage target for reading artifacts (default: local)'
-    )
-    parser.add_argument(
-        '--s3-bucket',
-        type=str,
-        help='S3 bucket name (required when --target=s3)'
-    )
-    parser.add_argument(
-        '--s3-prefix',
-        type=str,
-        default='cap',
-        help='S3 object prefix for all data (default: cap)'
+        "--s3-prefix", type=str, default="cap", help="S3 object prefix for all data (default: cap)"
     )
 
     args = parser.parse_args()
@@ -221,9 +209,7 @@ def main():
     # Initialize storage manager
     try:
         storage = StorageManager(
-            target=args.target,
-            s3_bucket=args.s3_bucket,
-            s3_prefix=args.s3_prefix
+            target=args.target, s3_bucket=args.s3_bucket, s3_prefix=args.s3_prefix
         )
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
@@ -253,7 +239,9 @@ def main():
         print(f"  Ingestion - Customers: {metrics.get('ingestion_rows_customers', 'N/A'):,} rows")
         print(f"  Ingestion - Products: {metrics.get('ingestion_rows_products', 'N/A'):,} rows")
         print(f"  Silver - Orders output: {metrics.get('silver_output_rows_orders', 'N/A'):,} rows")
-        print(f"  Silver - Quarantined: {metrics.get('silver_quarantined_rows_orders', 'N/A'):,} rows")
+        print(
+            f"  Silver - Quarantined: {metrics.get('silver_quarantined_rows_orders', 'N/A'):,} rows"
+        )
         print(f"  Validation status: {metrics.get('validation_status', 'N/A')}")
         print(f"  Pipeline status: {metrics.get('pipeline_status', 'N/A')}")
 
@@ -262,9 +250,10 @@ def main():
     except Exception as e:
         print(f"\nERROR: {e}", file=sys.stderr)
         import traceback
+
         traceback.print_exc()
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

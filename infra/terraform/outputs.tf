@@ -20,7 +20,7 @@ output "bucket_region" {
 
 output "cli_examples" {
   description = "Example CLI commands for using the bucket"
-  value = <<-EOT
+  value       = <<-EOT
 
   # Export for pipeline scripts
   export S3_BUCKET=${aws_s3_bucket.analytics_data.bucket}

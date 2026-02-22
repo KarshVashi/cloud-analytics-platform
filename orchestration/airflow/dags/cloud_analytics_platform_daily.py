@@ -45,7 +45,7 @@ PROJECT_ROOT = (
     if _DOCKER_ROOT.exists()
     else Path(__file__).resolve().parent.parent.parent.parent.absolute()
 )
-VENV_BIN   = PROJECT_ROOT / "venv" / "bin"
+VENV_BIN = PROJECT_ROOT / "venv" / "bin"
 CONFIG_PATH = PROJECT_ROOT / "config" / "pipeline_config.yaml"
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Callable: resolve_config  (PythonOperator)
 # ---------------------------------------------------------------------------
+
 
 def _load_yaml_config(env: str) -> dict:
     """Merge 'default' with the requested environment from pipeline_config.yaml."""
@@ -79,8 +80,8 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
     # --- Layer 1: environment variables ---
     for env_key, cfg_key in [
         ("PIPELINE_TARGET", "target"),
-        ("S3_BUCKET",       "s3_bucket"),
-        ("S3_PREFIX",       "s3_prefix"),
+        ("S3_BUCKET", "s3_bucket"),
+        ("S3_PREFIX", "s3_prefix"),
     ]:
         val = os.environ.get(env_key)
         if val:
@@ -89,8 +90,8 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
     # --- Layer 2: Airflow Variables ---
     for af_key, cfg_key in [
         ("storage_target", "target"),
-        ("s3_bucket",      "s3_bucket"),
-        ("s3_prefix",      "s3_prefix"),
+        ("s3_bucket", "s3_bucket"),
+        ("s3_prefix", "s3_prefix"),
     ]:
         try:
             val = Variable.get(af_key)
@@ -126,12 +127,14 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
 
     # --- push to XCom ---
     ti.xcom_push(key="run_date", value=run_date)
-    ti.xcom_push(key="target",   value=config["target"])
-    ti.xcom_push(key="s3_args",  value=s3_args)
+    ti.xcom_push(key="target", value=config["target"])
+    ti.xcom_push(key="s3_args", value=s3_args)
 
     logger.info(
         "Resolved: target=%s  run_date=%s  s3_args='%s'",
-        config["target"], run_date, s3_args,
+        config["target"],
+        run_date,
+        s3_args,
     )
     return config
 
@@ -139,6 +142,7 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
 # ---------------------------------------------------------------------------
 # Callable: branch_dbt  (BranchPythonOperator)
 # ---------------------------------------------------------------------------
+
 
 def branch_dbt_fn(ti, **kwargs):
     """Route to dbt_run (local) or skip_dbt (s3)."""
@@ -155,29 +159,28 @@ def branch_dbt_fn(ti, **kwargs):
 # ---------------------------------------------------------------------------
 
 default_args = {
-    "owner":            "analytics_platform",
-    "depends_on_past":  False,
+    "owner": "analytics_platform",
+    "depends_on_past": False,
     "email_on_failure": False,
-    "email_on_retry":   False,
-    "retries":          1,
-    "retry_delay":      timedelta(minutes=5),
+    "email_on_retry": False,
+    "retries": 1,
+    "retry_delay": timedelta(minutes=5),
 }
 
 # Jinja fragments — rendered per-task at execution time from XCom
 RUN_DATE = "{{ task_instance.xcom_pull('resolve_config', key='run_date') }}"
-S3_ARGS  = "{{ task_instance.xcom_pull('resolve_config', key='s3_args') }}"
+S3_ARGS = "{{ task_instance.xcom_pull('resolve_config', key='s3_args') }}"
 
 with DAG(
     dag_id="cloud_analytics_platform_daily",
     default_args=default_args,
     description="Target-aware daily analytics pipeline (local | s3)",
-    schedule_interval="0 2 * * *",          # daily at 02:00 UTC
+    schedule_interval="0 2 * * *",  # daily at 02:00 UTC
     start_date=datetime(2026, 2, 1),
     catchup=False,
     max_active_runs=1,
     tags=["analytics", "end-to-end", "s3-aware"],
 ) as dag:
-
     # ---------------------------------------------------------------
     # 0  resolve_config
     # ---------------------------------------------------------------
@@ -341,11 +344,7 @@ with DAG(
 
     # dbt branch edges
     branch_dbt >> dbt_run >> dbt_test >> collect_and_store_metrics
-    branch_dbt >> skip_dbt           >> collect_and_store_metrics
+    branch_dbt >> skip_dbt >> collect_and_store_metrics
 
     # Linear tail
-    (
-        collect_and_store_metrics
-        >> anomaly_checks
-        >> publish_run_summary
-    )
+    (collect_and_store_metrics >> anomaly_checks >> publish_run_summary)

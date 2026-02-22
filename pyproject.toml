@@ -1,0 +1,25 @@
+[tool.ruff]
+line-length = 100
+select = ["E", "W", "F"]
+ignore = [
+    "E501",  # line too long — acceptable in docstrings and long pipeline commands
+    "E402",  # module import not at top — intentional in scripts using sys.path manipulation
+]
+exclude = [
+    "venv",
+    "warehouse/dbt/target",
+    "warehouse/dbt/dbt_packages",
+    "data",
+    ".git",
+]
+
+[tool.black]
+line-length = 100
+extend-exclude = '''
+/(
+    venv
+  | warehouse/dbt/target
+  | warehouse/dbt/dbt_packages
+  | data
+)/
+'''

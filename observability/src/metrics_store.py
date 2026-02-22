@@ -27,7 +27,8 @@ class MetricsStore:
     def _ensure_schema(self):
         """Create the metrics table if it doesn't exist."""
         with duckdb.connect(str(self.db_path)) as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS pipeline_run_metrics (
                     run_date DATE PRIMARY KEY,
 
@@ -70,7 +71,8 @@ class MetricsStore:
                     created_ts_utc TIMESTAMP,
                     updated_ts_utc TIMESTAMP
                 )
-            """)
+            """
+            )
 
     def upsert_metrics(self, metrics: Dict[str, Any]):
         """
@@ -83,18 +85,17 @@ class MetricsStore:
             # Check if record exists
             existing = conn.execute(
                 "SELECT COUNT(*) FROM pipeline_run_metrics WHERE run_date = ?",
-                [metrics['run_date']]
+                [metrics["run_date"]],
             ).fetchone()[0]
 
             if existing > 0:
                 # Update
-                set_clause = ", ".join([f"{k} = ?" for k in metrics.keys() if k != 'run_date'])
-                values = [metrics[k] for k in metrics.keys() if k != 'run_date']
-                values.append(metrics['run_date'])
+                set_clause = ", ".join([f"{k} = ?" for k in metrics.keys() if k != "run_date"])
+                values = [metrics[k] for k in metrics.keys() if k != "run_date"]
+                values.append(metrics["run_date"])
 
                 conn.execute(
-                    f"UPDATE pipeline_run_metrics SET {set_clause} WHERE run_date = ?",
-                    values
+                    f"UPDATE pipeline_run_metrics SET {set_clause} WHERE run_date = ?", values
                 )
             else:
                 # Insert
@@ -103,7 +104,7 @@ class MetricsStore:
 
                 conn.execute(
                     f"INSERT INTO pipeline_run_metrics ({columns}) VALUES ({placeholders})",
-                    list(metrics.values())
+                    list(metrics.values()),
                 )
 
     def get_metrics(self, run_date: str) -> Optional[Dict[str, Any]]:
@@ -118,8 +119,7 @@ class MetricsStore:
         """
         with duckdb.connect(str(self.db_path)) as conn:
             result = conn.execute(
-                "SELECT * FROM pipeline_run_metrics WHERE run_date = ?",
-                [run_date]
+                "SELECT * FROM pipeline_run_metrics WHERE run_date = ?", [run_date]
             ).fetchone()
 
             if result:
@@ -127,12 +127,7 @@ class MetricsStore:
                 return dict(zip(columns, result))
             return None
 
-    def get_historical_metrics(
-        self,
-        end_date: str,
-        lookback_days: int,
-        metric_name: str
-    ) -> list:
+    def get_historical_metrics(self, end_date: str, lookback_days: int, metric_name: str) -> list:
         """
         Get historical values for a specific metric.
 
@@ -145,14 +140,17 @@ class MetricsStore:
             List of metric values
         """
         with duckdb.connect(str(self.db_path)) as conn:
-            result = conn.execute(f"""
+            result = conn.execute(
+                f"""
                 SELECT {metric_name}
                 FROM pipeline_run_metrics
                 WHERE run_date < CAST(? AS DATE)
                   AND run_date >= CAST(? AS DATE) - INTERVAL '{lookback_days} days'
                   AND {metric_name} IS NOT NULL
                 ORDER BY run_date DESC
-            """, [end_date, end_date]).fetchall()
+            """,
+                [end_date, end_date],
+            ).fetchall()
 
             return [row[0] for row in result]
 

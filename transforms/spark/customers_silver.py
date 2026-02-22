@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from pyspark.sql import DataFrame
-from pyspark.sql.functions import col, to_date, row_number, coalesce
+from pyspark.sql.functions import col, to_date, row_number
 from pyspark.sql.types import IntegerType, StringType, DateType
 from pyspark.sql.window import Window
 
@@ -33,7 +33,7 @@ from utils import (
     write_metrics,
     trim_string_columns,
     build_path,
-    StorageManager
+    StorageManager,
 )
 
 
@@ -61,28 +61,21 @@ def validate_and_clean_customers(df: DataFrame, run_date: str) -> tuple[DataFram
     # Step 3: Identify invalid rows for quarantine
     invalid_customer_id = df.filter(col("customer_id_int").isNull())
     invalid_customer_id = add_quarantine_metadata(
-        invalid_customer_id,
-        "invalid_customer_id",
-        run_date
+        invalid_customer_id, "invalid_customer_id", run_date
     )
 
     invalid_signup_date = df.filter(
         col("customer_id_int").isNotNull() & col("signup_date_parsed").isNull()
     )
     invalid_signup_date = add_quarantine_metadata(
-        invalid_signup_date,
-        "invalid_signup_date",
-        run_date
+        invalid_signup_date, "invalid_signup_date", run_date
     )
 
     # Combine quarantine datasets
     quarantine_df = invalid_customer_id.union(invalid_signup_date)
 
     # Step 4: Filter to valid rows only
-    valid_df = df.filter(
-        col("customer_id_int").isNotNull() &
-        col("signup_date_parsed").isNotNull()
-    )
+    valid_df = df.filter(col("customer_id_int").isNotNull() & col("signup_date_parsed").isNotNull())
 
     # Step 5: Count rows before dedup
     count_before_dedup = valid_df.count()
@@ -90,13 +83,14 @@ def validate_and_clean_customers(df: DataFrame, run_date: str) -> tuple[DataFram
     # Step 6: Deduplicate by customer_id
     # Strategy: Keep the latest signup_date, or first record if dates are same
     window_spec = Window.partitionBy("customer_id_int").orderBy(
-        col("signup_date_parsed").desc(),
-        col("first_name")  # Tiebreaker for stability
+        col("signup_date_parsed").desc(), col("first_name")  # Tiebreaker for stability
     )
 
-    valid_df = valid_df.withColumn("row_num", row_number().over(window_spec)) \
-                       .filter(col("row_num") == 1) \
-                       .drop("row_num")
+    valid_df = (
+        valid_df.withColumn("row_num", row_number().over(window_spec))
+        .filter(col("row_num") == 1)
+        .drop("row_num")
+    )
 
     # Step 7: Count duplicates removed
     count_after_dedup = valid_df.count()
@@ -109,7 +103,7 @@ def validate_and_clean_customers(df: DataFrame, run_date: str) -> tuple[DataFram
         col("last_name").cast(StringType()),
         col("email").cast(StringType()),
         col("country").cast(StringType()),
-        col("signup_date_parsed").alias("signup_date").cast(DateType())
+        col("signup_date_parsed").alias("signup_date").cast(DateType()),
     )
 
     return valid_df, quarantine_df, duplicates_removed
@@ -118,62 +112,55 @@ def validate_and_clean_customers(df: DataFrame, run_date: str) -> tuple[DataFram
 def main():
     """Main transformation workflow."""
     parser = argparse.ArgumentParser(
-        description='Transform customers data from raw landing to silver layer'
+        description="Transform customers data from raw landing to silver layer"
     )
     parser.add_argument(
-        '--run-date',
+        "--run-date",
         type=str,
-        default=datetime.now().strftime('%Y-%m-%d'),
-        help='Run date in YYYY-MM-DD format (default: today)'
+        default=datetime.now().strftime("%Y-%m-%d"),
+        help="Run date in YYYY-MM-DD format (default: today)",
     )
     parser.add_argument(
-        '--landing-dir',
+        "--landing-dir",
         type=str,
-        default='data/raw_landing',
-        help='Raw landing directory (default: data/raw_landing)'
+        default="data/raw_landing",
+        help="Raw landing directory (default: data/raw_landing)",
     )
     parser.add_argument(
-        '--silver-dir',
+        "--silver-dir",
         type=str,
-        default='data/silver',
-        help='Silver output directory (default: data/silver)'
+        default="data/silver",
+        help="Silver output directory (default: data/silver)",
     )
     parser.add_argument(
-        '--quarantine-dir',
+        "--quarantine-dir",
         type=str,
-        default='data/quarantine',
-        help='Quarantine directory (default: data/quarantine)'
+        default="data/quarantine",
+        help="Quarantine directory (default: data/quarantine)",
     )
     parser.add_argument(
-        '--mode',
+        "--mode",
         type=str,
-        default='overwrite',
-        choices=['overwrite', 'append'],
-        help='Write mode (default: overwrite)'
+        default="overwrite",
+        choices=["overwrite", "append"],
+        help="Write mode (default: overwrite)",
     )
     parser.add_argument(
-        '--write-metrics',
-        action='store_true',
+        "--write-metrics",
+        action="store_true",
         default=True,
-        help='Write metrics JSON (default: True)'
+        help="Write metrics JSON (default: True)",
     )
     parser.add_argument(
-        '--target',
+        "--target",
         type=str,
-        choices=['local', 's3'],
-        default='local',
-        help='Storage target: local filesystem or S3 (default: local)'
+        choices=["local", "s3"],
+        default="local",
+        help="Storage target: local filesystem or S3 (default: local)",
     )
+    parser.add_argument("--s3-bucket", type=str, help="S3 bucket name (required when --target=s3)")
     parser.add_argument(
-        '--s3-bucket',
-        type=str,
-        help='S3 bucket name (required when --target=s3)'
-    )
-    parser.add_argument(
-        '--s3-prefix',
-        type=str,
-        default='cap',
-        help='S3 object prefix for all data (default: cap)'
+        "--s3-prefix", type=str, default="cap", help="S3 object prefix for all data (default: cap)"
     )
 
     args = parser.parse_args()
@@ -181,9 +168,7 @@ def main():
     # Initialize storage manager
     try:
         storage = StorageManager(
-            target=args.target,
-            s3_bucket=args.s3_bucket,
-            s3_prefix=args.s3_prefix
+            target=args.target, s3_bucket=args.s3_bucket, s3_prefix=args.s3_prefix
         )
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
@@ -193,7 +178,7 @@ def main():
 
     print(f"Starting customers silver transformation for run_date={args.run_date}")
     print(f"Storage target: {args.target}")
-    if args.target == 's3':
+    if args.target == "s3":
         print(f"Landing: s3://{args.s3_bucket}/{args.s3_prefix}/{args.landing_dir}")
         print(f"Silver: s3://{args.s3_bucket}/{args.s3_prefix}/{args.silver_dir}")
     else:
@@ -203,7 +188,7 @@ def main():
     print("-" * 80)
 
     # Create Spark session with S3 support if needed
-    spark = create_spark_session("CustomersSilverTransformation", enable_s3=(args.target == 's3'))
+    spark = create_spark_session("CustomersSilverTransformation", enable_s3=(args.target == "s3"))
 
     try:
         # Build input path
@@ -211,11 +196,11 @@ def main():
             f"{args.landing_dir}/customers/date={args.run_date}/customers.csv",
             args.target,
             args.s3_bucket,
-            args.s3_prefix
+            args.s3_prefix,
         )
 
         # For local, check if file exists
-        if args.target == 'local' and not Path(input_path).exists():
+        if args.target == "local" and not Path(input_path).exists():
             print(f"ERROR: Input file not found: {input_path}", file=sys.stderr)
             return 1
 
@@ -241,16 +226,10 @@ def main():
 
         # Build output paths
         silver_output = build_path(
-            f"{args.silver_dir}/customers",
-            args.target,
-            args.s3_bucket,
-            args.s3_prefix
+            f"{args.silver_dir}/customers", args.target, args.s3_bucket, args.s3_prefix
         )
         quarantine_output = build_path(
-            f"{args.quarantine_dir}/customers",
-            args.target,
-            args.s3_bucket,
-            args.s3_prefix
+            f"{args.quarantine_dir}/customers", args.target, args.s3_bucket, args.s3_prefix
         )
 
         # Write silver parquet
@@ -277,13 +256,13 @@ def main():
                 output_path=f"{silver_output}/date={args.run_date}",
                 quarantine_path=f"{quarantine_output}/date={args.run_date}",
                 job_start=job_start,
-                job_end=job_end
+                job_end=job_end,
             )
 
             metrics_path = write_metrics(storage, args.run_date, [metrics])
             print(f"\n✓ Metrics written to: {metrics_path}")
 
-        print(f"\n✓ Customers silver transformation completed successfully")
+        print("\n✓ Customers silver transformation completed successfully")
         print(f"Duration: {(job_end - job_start).total_seconds():.2f}s")
 
         return 0
@@ -291,6 +270,7 @@ def main():
     except Exception as e:
         print(f"\nERROR: Transformation failed: {e}", file=sys.stderr)
         import traceback
+
         traceback.print_exc()
         return 1
 
@@ -298,5 +278,5 @@ def main():
         spark.stop()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())
