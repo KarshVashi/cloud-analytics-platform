@@ -46,7 +46,9 @@ PROJECT_ROOT = (
     if _DOCKER_ROOT.exists()
     else Path(__file__).resolve().parent.parent.parent.parent.absolute()
 )
-VENV_BIN = PROJECT_ROOT / "venv" / "bin"
+# Use the running interpreter — works in both local venv and Docker
+_venv_python = PROJECT_ROOT / "venv" / "bin" / "python"
+PYTHON_BIN = str(_venv_python) if _venv_python.exists() else sys.executable
 CONFIG_PATH = PROJECT_ROOT / "config" / "pipeline_config.yaml"
 
 logger = logging.getLogger(__name__)
@@ -67,11 +69,13 @@ def _load_yaml_config(env: str) -> dict:
 def resolve_config_fn(dag_run, ds, ti, **kwargs):
     """
     Resolve the full pipeline config at task-execution time and push
-    three XCom keys consumed by every downstream BashOperator:
+    XCom keys consumed by every downstream BashOperator:
 
-        run_date  – YYYY-MM-DD (from conf or execution date)
-        target    – 'local' | 's3'
-        s3_args   – pre-built CLI fragment (empty when local)
+        run_date   – YYYY-MM-DD (from conf or execution date)
+        target     – 'local' | 's3'
+        s3_args    – pre-built CLI fragment (empty when local)
+        s3_bucket  – S3 bucket name (empty when local)
+        s3_prefix  – S3 prefix (default: 'cap')
     """
     # --- Layer 0: yaml base ---
     pipeline_env = os.environ.get("PIPELINE_ENV", "dev")
@@ -98,7 +102,7 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
             val = Variable.get(af_key)
             if val:
                 config[cfg_key] = val
-        except Exception:  # noqa: variable not defined in Airflow
+        except Exception:  # noqa: BLE001
             pass
 
     # --- Layer 3: dag_run.conf (highest priority) ---
@@ -133,29 +137,17 @@ def resolve_config_fn(dag_run, ds, ti, **kwargs):
     ti.xcom_push(key="run_date", value=run_date)
     ti.xcom_push(key="target", value=config["target"])
     ti.xcom_push(key="s3_args", value=s3_args)
+    ti.xcom_push(key="s3_bucket", value=config.get("s3_bucket", ""))
+    ti.xcom_push(key="s3_prefix", value=config.get("s3_prefix", "cap"))
 
     logger.info(
-        "Resolved: target=%s  run_date=%s  s3_args='%s'",
+        "Resolved: target=%s  run_date=%s  s3_bucket=%s  s3_prefix=%s",
         config["target"],
         run_date,
-        s3_args,
+        config.get("s3_bucket", ""),
+        config.get("s3_prefix", "cap"),
     )
     return config
-
-
-# ---------------------------------------------------------------------------
-# Callable: branch_dbt  (BranchPythonOperator)
-# ---------------------------------------------------------------------------
-
-
-def branch_dbt_fn(ti, **kwargs):
-    """Route to dbt_run (local) or skip_dbt (s3)."""
-    target = ti.xcom_pull(task_ids="resolve_config", key="target")
-    if target == "s3":
-        logger.info("target=s3 — dbt reads local parquet only; skipping dbt tasks")
-        return "skip_dbt"
-    logger.info("target=local — proceeding with dbt run + test")
-    return "dbt_run"
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +166,9 @@ default_args = {
 # Jinja fragments — rendered per-task at execution time from XCom
 RUN_DATE = "{{ task_instance.xcom_pull('resolve_config', key='run_date') }}"
 S3_ARGS = "{{ task_instance.xcom_pull('resolve_config', key='s3_args') }}"
+TARGET = "{{ task_instance.xcom_pull('resolve_config', key='target') }}"
+S3_BUCKET = "{{ task_instance.xcom_pull('resolve_config', key='s3_bucket') }}"
+S3_PREFIX = "{{ task_instance.xcom_pull('resolve_config', key='s3_prefix') }}"
 
 with DAG(
     dag_id="cloud_analytics_platform_daily",
@@ -274,8 +269,8 @@ with DAG(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
             "dbt run "
-            f"--vars '{{storage_target: \"{TARGET}\", "
-            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
+            f'--vars \'{{storage_target: "{TARGET}", '
+            f's3_bucket: "{S3_BUCKET}", s3_prefix: "{S3_PREFIX}"}}\''
         ),
     )
 
@@ -285,8 +280,8 @@ with DAG(
             f"cd {PROJECT_ROOT}/warehouse/dbt && "
             "export DBT_PROFILES_DIR=$(pwd) && "
             "dbt test "
-            f"--vars '{{storage_target: \"{TARGET}\", "
-            f"s3_bucket: \"{S3_BUCKET}\", s3_prefix: \"{S3_PREFIX}\"}}'"
+            f'--vars \'{{storage_target: "{TARGET}", '
+            f's3_bucket: "{S3_BUCKET}", s3_prefix: "{S3_PREFIX}"}}\''
         ),
     )
 
@@ -332,12 +327,9 @@ with DAG(
         >> ingest_raw_to_landing
         >> validate_raw_landing
         >> [spark_customers, spark_products, spark_orders]
-        >> branch_dbt
+        >> dbt_run
+        >> dbt_test
+        >> collect_and_store_metrics
+        >> anomaly_checks
+        >> publish_run_summary
     )
-
-    # dbt branch edges
-    branch_dbt >> dbt_run >> dbt_test >> collect_and_store_metrics
-    branch_dbt >> skip_dbt >> collect_and_store_metrics
-
-    # Linear tail
-    (collect_and_store_metrics >> anomaly_checks >> publish_run_summary)
