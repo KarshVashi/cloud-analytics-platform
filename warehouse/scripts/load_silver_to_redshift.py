@@ -70,6 +70,7 @@ BATCH_SIZE = 5_000
 # S3 helpers
 # ---------------------------------------------------------------------------
 
+
 def list_s3_parquet_files(s3_client, bucket, prefix, entity, run_date):
     """Return all parquet object keys for the given entity and run_date partition."""
     path = f"{prefix}/data/silver/{entity}/date={run_date}/"
@@ -96,6 +97,7 @@ def read_parquet_from_s3(s3_client, bucket, keys):
 # ---------------------------------------------------------------------------
 # Redshift helpers
 # ---------------------------------------------------------------------------
+
 
 def connect_redshift():
     """Open a Redshift connection using environment variables."""
@@ -144,6 +146,7 @@ def insert_dataframe(conn, entity, df):
 # Main
 # ---------------------------------------------------------------------------
 
+
 def main():
     parser = argparse.ArgumentParser(
         description="Load silver parquet from S3 into Redshift raw schema"
@@ -178,9 +181,7 @@ def main():
         for entity, config in ENTITIES.items():
             print(f"\n[{entity}]")
 
-            keys = list_s3_parquet_files(
-                s3, args.s3_bucket, args.s3_prefix, entity, args.run_date
-            )
+            keys = list_s3_parquet_files(s3, args.s3_bucket, args.s3_prefix, entity, args.run_date)
             if not keys:
                 print(
                     f"  WARNING: no parquet files found at "
