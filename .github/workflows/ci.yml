@@ -52,7 +52,6 @@ jobs:
             pyyaml==6.0.1 \
             click==8.1.7 \
             boto3==1.34.19 \
-            boto3==1.34.19 \
             python-dateutil==2.8.2
 
       - name: Run pytest
