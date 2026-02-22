@@ -33,3 +33,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "github_org" {
+  description = "GitHub organisation or username that owns the repository"
+  type        = string
+  default     = "KarshVashi"
+}
+
+variable "github_repo" {
+  description = "GitHub repository name"
+  type        = string
+  default     = "cloud-analytics-platform"
+}

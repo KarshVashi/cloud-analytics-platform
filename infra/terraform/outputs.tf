@@ -18,6 +18,11 @@ output "bucket_region" {
   value       = aws_s3_bucket.analytics_data.region
 }
 
+output "github_actions_role_arn" {
+  description = "IAM role ARN for GitHub Actions to assume via OIDC"
+  value       = aws_iam_role.github_actions_ci.arn
+}
+
 output "cli_examples" {
   description = "Example CLI commands for using the bucket"
   value       = <<-EOT
