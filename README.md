@@ -80,9 +80,6 @@ S3 mode needs an S3 bucket (`infra/terraform/` creates one with `terraform init`
 - The Redshift load script is not a task in the Airflow DAG; it is run separately.
 - `docs/ARCHITECTURE.md` describes `fct_orders` as incremental, but `warehouse/dbt/models/marts/fct_orders.sql` sets `materialized='table'`.
 - The Terraform Redshift workgroup is set to `publicly_accessible = true`.
-- TODO(Karsh): say whether the AWS resources (S3 bucket, Redshift Serverless, OIDC role) are still deployed.
-- TODO(Karsh): confirm the run order above on a clean machine and note the Java and Python versions used.
-- TODO(Karsh): add anything you plan to change or extend next.
 
 ## Licence
 
